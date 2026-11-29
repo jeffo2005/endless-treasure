@@ -3,12 +3,16 @@
  * Enables 100% offline access and fast local loading.
  */
 
-const CACHE_NAME = 'endless-treasury-v9';
+const CACHE_NAME = 'endless-treasury-v10';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
+  './roots.html',
   './css/style.css',
+  './css/roots.css',
   './js/data.js',
+  './js/roots-data.js',
+  './js/roots.js',
   './js/app.js',
   './manifest.webmanifest',
   './icons/icon.svg'
@@ -60,7 +64,10 @@ self.addEventListener('fetch', event => {
       }).catch(() => {
         // Fallback for HTML documents if offline
         if (event.request.mode === 'navigate') {
-          return caches.match('./index.html');
+          const page = new URL(event.request.url).pathname.endsWith('/roots.html')
+            ? './roots.html'
+            : './index.html';
+          return caches.match(page);
         }
       });
     })

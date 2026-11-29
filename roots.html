@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Find the Root: explore every Hebrew word that grows from one root, and Greek word families, then carry a word into the Endless Treasure journey.">
+  <meta name="theme-color" content="#2B6B61">
+  <meta name="referrer" content="no-referrer">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+
+  <title>Find the Root – Endless Treasure</title>
+
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Spectral:ital,wght@0,400;0,500;0,600;1,400&family=Familjen+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Noto+Serif+Hebrew:wght@400;500;600&display=swap">
+
+  <!-- Shared theme tokens and buttons, then this page's layout -->
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/roots.css">
+</head>
+<body>
+  <div class="page">
+    <header class="rt-top">
+      <a class="brand" href="index.html">
+        <span class="brand-name">Endless Treasure</span>
+        <span class="brand-tag">Find the Root</span>
+      </a>
+      <nav class="rt-nav" aria-label="Site">
+        <a href="index.html">Journey</a>
+        <a class="active" href="roots.html" aria-current="page">Find the Root</a>
+        <button class="btn icon-btn theme-btn" id="themeToggle" type="button" title="Toggle theme (Auto / Light / Dark)" aria-label="Toggle theme">
+          <span id="themeIcon" aria-hidden="true">🌓</span>
+        </button>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <p class="kicker">Word roots</p>
+      <h2>Find the Root</h2>
+      <p class="hero-lede">Explore every word that grows from the same Hebrew root, or a Greek word family, then carry that word back into the endless journey.</p>
+
+      <form class="search" id="searchForm" role="search" autocomplete="off">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="M20 20l-3.5-3.5"></path>
+        </svg>
+        <label class="sr" for="rootQuery">Search roots and word families</label>
+        <input id="rootQuery" type="search" placeholder="shamar, keep, H8104, שמר…" spellcheck="false" autocomplete="off">
+        <span class="search-hint" aria-hidden="true">Search</span>
+        <button class="search-clear" id="clearQuery" type="button" aria-label="Clear search" hidden>×</button>
+      </form>
+
+      <div class="results" id="results" hidden></div>
+
+      <div class="try" id="tryChips" aria-label="Example roots"></div>
+    </section>
+
+    <main class="grid">
+      <div>
+        <section class="panel root-card" id="rootCard" aria-labelledby="rootWord">
+          <div class="root-head">
+            <div class="root-title">
+              <div class="root-word" id="rootWord" lang="he" dir="rtl">—</div>
+              <div class="root-sub">
+                <div class="translit" id="rootTranslit"></div>
+                <div class="gloss" id="rootGloss"></div>
+              </div>
+            </div>
+            <div class="badge" id="rootBadge">BDB root</div>
+          </div>
+          <p class="root-meta" id="rootMeta" aria-live="polite"></p>
+          <div class="constellation" id="constellation" aria-label="Words in this family, sized by how often they occur"></div>
+          <div class="actions">
+            <a class="btn primary" id="walkWord" href="#">Walk this word</a>
+            <a class="btn ghost" id="walkRoot" href="#">Walk the whole root</a>
+          </div>
+        </section>
+
+        <section class="panel family" id="familyPanel" aria-labelledby="familyTitle">
+          <div class="family-head">
+            <h3 id="familyTitle">Family</h3>
+            <span id="familyCount"></span>
+          </div>
+          <div id="familyList"></div>
+          <div class="family-foot">
+            <label class="toggle" id="namesWrap">
+              <input type="checkbox" id="showNames"> Include names and places
+            </label>
+            <span class="note" id="familyNote">Names hidden by default</span>
+          </div>
+        </section>
+      </div>
+
+      <aside class="rail">
+        <section class="panel detail" aria-labelledby="detailKicker">
+          <p class="rail-kicker" id="detailKicker">Selected word</p>
+          <div class="detail-lemma" id="detailLemma" lang="he" dir="rtl"></div>
+          <div class="detail-tr" id="detailTranslit"></div>
+          <p class="detail-gloss" id="detailGloss"></p>
+          <dl class="detail-stats">
+            <div><dt>Verses</dt><dd id="detailVerses">—</dd></div>
+            <div><dt>Part of speech</dt><dd id="detailPos">—</dd></div>
+          </dl>
+          <a class="btn primary" id="detailWalk" href="#">Walk this word</a>
+        </section>
+
+        <section class="note-card" id="howCard">
+          <h4>How roots work</h4>
+          <p id="howText">A Hebrew root is usually a skeleton of three consonants. Different words share that skeleton while their vowels and prefixes shape the meaning.</p>
+          <p>Greek has no consonantal roots. Here a Greek family gathers the words that Strong's derives from one another in a single step, so the family stays close to the word's own sense. Prefixes and grammatical particles are left out.</p>
+          <p class="src" id="howSrc">Hebrew grouping follows the BDB lexical index in the Open Scriptures Hebrew Lexicon; Greek derivations follow the Strong's Greek dictionary via Open Scriptures. Some rare or homographic forms may be debatable.</p>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="rt-foot">
+      Root grouping: Open Scriptures Hebrew Lexicon / Brown–Driver–Briggs (CC BY 4.0). Greek families: Strong's Greek dictionary via Open Scriptures (CC BY-SA). Word data and verse counts: STEPBible tagged texts (CC BY 4.0, STEP Bible / Tyndale House). Verse numbers follow the King James Version. <a href="index.html">Return to the journey</a>.
+    </footer>
+  </div>
+
+  <script src="js/roots-data.js"></script>
+  <script src="js/roots.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('sw.js').catch(err => {
+          console.warn('SW registration skipped:', err);
+        });
+      });
+    }
+  </script>
+</body>
+</html>

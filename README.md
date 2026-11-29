@@ -16,6 +16,7 @@ Endless Treasure is an interactive, continuous Scripture listening and non-linea
 - **KJV or Berean Standard Bible**: Both texts are public domain and verse-index aligned, so you can switch translations before or during a journey without losing your place. Each visit starts in the KJV so original Hebrew/Greek root-word study is immediately available; in BSB mode the verse preview offers a one-click switch to the KJV for root words. Verses the BSB omits pause with options to continue or read that verse in the KJV. The BSB is loaded on demand and cached for offline use.
 - **Personalized PageRank (PPR)**: Uses graph search and personalized PageRank to keep the listening journey anchored tightly or loosely around your chosen theme or starting verse.
 - **Original Hebrew & Greek Word Studies**: Explore the Strong's concordance root words behind English terms (e.g. *love*, *grace*, *forgiveness*), chaining occurrences in biblical or shuffled order.
+- **Find the Root**: A separate Hebrew-root and Greek-word-family browser. Search by root, gloss, transliteration, Hebrew/Greek text, or Strong's number; inspect a family's members and send one word or the deduplicated family walk back to the main journey.
 - **Native Browser Text-to-Speech**: Uses the Web Speech API with automatic voice detection and fallback to timed reading when silent.
 - **Customizable Experience Dials**:
   - **Jumpiness**: Adjust the probability of following cross-references vs. reading consecutively.
@@ -36,14 +37,19 @@ Endless Treasure is an interactive, continuous Scripture listening and non-linea
 ```text
 endless-treasury/
 ├── index.html               # Modular production web app
+├── roots.html               # Separate Hebrew-root / Greek-family browser
 ├── standalone.html          # Self-contained single-file distribution (offline portable)
 ├── css/
-│   └── style.css            # Stylesheet (CSS variables, layout, light & dark theme)
+│   ├── style.css            # Main app stylesheet and shared theme tokens
+│   └── roots.css             # Find the Root page layout
 ├── js/
 │   ├── data.js              # Full KJV text, TSK graph, and Strong's lexicon
+│   ├── roots-data.js         # Generated root/family index (loaded only on roots.html)
+│   ├── roots.js              # Find the Root search and rendering
 │   ├── bsb-data.js          # Berean Standard Bible text, index-aligned with data.js
 │   └── app.js               # Application logic, audio engine, search & PageRank walk
 ├── tools/
+│   ├── build-roots.js        # Generates root/family data from Open Scriptures sources
 │   └── build-bsb.js         # Regenerates js/bsb-data.js from the public-domain BSB text
 ├── icons/
 │   └── icon.svg             # Vector app icon
@@ -96,4 +102,5 @@ Because the project is completely static, you can deploy it to any static hostin
 - **Text**: King James Version and Berean Standard Bible (both public domain). The BSB source and checksum are recorded in the generated `js/bsb-data.js`; regenerate it with `node tools/build-bsb.js`.
 - **Cross-References**: The *Treasury of Scripture Knowledge* (R. A. Torrey, public domain), scored in the OpenBible.info cross-reference dataset (CC BY 4.0).
 - **Hebrew & Greek Tagging**: STEPBible Tagged texts (CC BY 4.0, STEP Bible / Tyndale House).
+- **Hebrew root families**: Open Scriptures Hebrew Lexicon / Brown–Driver–Briggs lexical index (CC BY 4.0). **Greek derivations**: Strong's Greek dictionary via Open Scriptures (CC BY-SA). Regenerate the bundled family index with `node tools/build-roots.js`; source files are described in that script.
 - **Word Definitions**: Strong's Dictionary via Open Scriptures (CC BY-SA).

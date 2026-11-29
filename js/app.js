@@ -497,6 +497,15 @@
     return a;
   }
 
+  // A merged word-family playlist is a sorted union: one verse appears only
+  // once even when it contains several related lemmas.
+  function occOfMany(ids) {
+    if (ids.length === 1) return occOf(ids[0]);
+    const seen = new Set();
+    for (const id of ids) for (const v of occOf(id)) seen.add(v);
+    return Array.from(seen).sort((a, b) => a - b);
+  }
+
   let KJVW = null;
   function wordSearch(term) {
     if (!IDX) buildIndex();
@@ -1355,7 +1364,7 @@
       PL.filt = null;
       applyShuffle();
       PL.pos = Math.max(0, PL.list.indexOf(here));
-      $('seedNote').innerHTML = 'No ' + esc(catLabel()) + ' verses contain ' + esc(SW.d[PL.id][0]) + ' (' + PL.id + ') — playing all ' + PL.base.length + '. It appears in: ' + catAdviceHtml(PL.base);
+      $('seedNote').innerHTML = 'No ' + esc(catLabel()) + ' verses contain ' + esc(PL.label) + ' — playing all ' + PL.base.length + '. It appears in: ' + catAdviceHtml(PL.base);
       renderNext();
       return;
     }
@@ -1365,8 +1374,8 @@
     if (p < 0) p = PL.list.findIndex(v => v >= here);
     PL.pos = Math.max(0, p);
     $('seedNote').textContent = CAT === 'all'
-      ? 'Playing all ' + PL.base.length + ' verses with ' + SW.d[PL.id][0] + ' (' + PL.id + ').'
-      : 'Scope: ' + filt.length + ' of ' + PL.base.length + ' verses with ' + SW.d[PL.id][0] + ' (' + PL.id + ').';
+      ? 'Playing all ' + PL.base.length + ' verses with ' + PL.label + '.'
+      : 'Scope: ' + filt.length + ' of ' + PL.base.length + ' verses with ' + PL.label + '.';
     renderNext();
   }
 
@@ -1394,7 +1403,7 @@
   function viaText(s) {
     if (s.via === 'ref') return 'Cross-reference from ' + refOf(s.from) + ' · strength ' + s.votes;
     if (s.via === 'next') return 'Reading on from ' + refOf(s.from);
-    if (s.via === 'word' && PL) return SW.d[PL.id][0] + ' ' + PL.id;
+    if (s.via === 'word' && PL) return PL.ids.length > 1 ? PL.label : SW.d[PL.id][0] + ' ' + PL.id;
     if (s.via === 'return') return 'No close link left, so returning to a verse near your topic';
     return 'Starting verse';
   }
@@ -1608,28 +1617,43 @@
           '<span class="wx">' + esc(d[1]) + ' · ' + x.id + ' · ' + x.total + ' verses</span>' +
           '<span class="wg">' + esc(d[2]) + '</span>' +
           '<span class="wg">KJV: ' + esc(d[3]) + '</span></button>';
-      }).join('');
+      }).join('') +
+      '<a class="word-root-link" href="roots.html?word=' + encodeURIComponent(active || c[0].id) + '">Explore this word family →</a>';
   }
 
-  function startWord(id) {
-    const base = occOf(id), d = SW.d[id];
-    PL = { id, base, filt: null, list: base, pos: 0 };
+  function startWordList(ids, label) {
+    ids = Array.from(new Set(ids)).filter(id => SW.d[id] && SW.o[id]);
+    if (!ids.length) return false;
+    const id = ids[0];
+    const base = occOfMany(ids);
+    const d = SW.d[id];
+    const title = label || (ids.length > 1 ? d[0] + ' word family' : d[0] + ' (' + id + ')');
+    PL = { id, ids, label: title, base, filt: null, list: base, pos: 0 };
+    const rootLink = $('findRootLink');
+    if (rootLink) rootLink.href = 'roots.html?word=' + encodeURIComponent(id);
+    try { sessionStorage.setItem('et_root_last', id); } catch (e) {}
     $('shuffleWrap').hidden = false;
     const filt = base.filter(catOK);
     updateCatGrey(base);
     if (!filt.length) {
-      $('seedNote').innerHTML = 'No ' + esc(catLabel()) + ' verses contain ' + esc(d[0]) + ' (' + id + ') — playing all ' + base.length + '. It appears in: ' + catAdviceHtml(base);
+      $('seedNote').innerHTML = 'No ' + esc(catLabel()) + ' verses contain ' + esc(title) + ' — playing all ' + base.length + '. It appears in: ' + catAdviceHtml(base);
     } else if (filt.length < base.length) {
       PL.filt = filt;
-      $('seedNote').textContent = 'Playing ' + filt.length + ' of ' + base.length + ' verses with ' + d[0] + ' (' + d[1] + ', ' + id + ') within ' + catLabel() + ($('shuffle').checked ? ', shuffled.' : '.');
+      $('seedNote').textContent = 'Playing ' + filt.length + ' of ' + base.length + ' verses with ' + title + ' within ' + catLabel() + ($('shuffle').checked ? ', shuffled.' : '.');
     } else {
-      $('seedNote').textContent = 'Playing all ' + base.length + ' verses with ' + d[0] + ' (' + d[1] + ', ' + id + ') ' + ($('shuffle').checked ? 'in shuffled order.' : 'in Bible order.');
+      $('seedNote').textContent = 'Playing all ' + base.length + ' verses with ' + title + ' ' + ($('shuffle').checked ? 'in shuffled order.' : 'in Bible order.');
     }
     applyShuffle();
     $('versePreview').hidden = true;
     if ($('words').dataset.mode === 'verse' && lastRoot) renderRootPicker(lastRoot.v, lastRoot.word, id);
-    else renderPicker($('words').dataset.q, id);
+    else if ($('words').dataset.q) renderPicker($('words').dataset.q, id);
+    else $('words').hidden = true;
     go(wordStep(0));
+    return true;
+  }
+
+  function startWord(id) {
+    return startWordList([id], '');
   }
 
   /* ---------- Verse Preview: word-as-seed choice ---------- */
@@ -1746,8 +1770,9 @@
         '<span class="wl" dir="auto">' + esc(d[0]) + '</span>' +
         '<span class="wx">' + esc(d[1]) + ' · ' + id + ' · ' + occOf(id).length + ' verses</span>' +
         '<span class="wg">' + esc(d[2]) + '</span>' +
-        '<span class="wg">KJV: ' + esc(d[3]) + '</span></button>';
-    }).join('');
+          '<span class="wg">KJV: ' + esc(d[3]) + '</span></button>';
+      }).join('') +
+      '<a class="word-root-link" href="roots.html?word=' + encodeURIComponent(active || shown[0]) + '">Explore this word family →</a>';
     if (shown.length) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
@@ -2194,6 +2219,21 @@
   // Initialize View
   show(cur);
   syncFloatVisibility();
+  // Find the Root hands a focused word or a deduplicated family walk back to
+  // this page. Keep the existing playback engine as the single audio source.
+  try {
+    ensureAnchor();
+    const params = new URLSearchParams(window.location.search);
+    const word = params.get('word');
+    const words = params.get('words');
+    if (words) {
+      const ids = words.split(',').map(id => id.trim().toUpperCase()).filter(id => /^[HG]\d+$/.test(id));
+      const label = params.get('label') || '';
+      if (ids.length) startWordList(ids, label);
+    } else if (word && /^[HG]\d+$/.test(word.trim().toUpperCase())) {
+      startWord(word.trim().toUpperCase());
+    }
+  } catch (e) {}
   setTimeout(() => {
     ensureAnchor();
     renderNext();
