@@ -83,6 +83,70 @@ body {
   gap: 22px;
 }
 
+/* ---------- Shared site header ---------- */
+.rt-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 74px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand-name {
+  font: italic 500 1.24rem var(--f-verse);
+  letter-spacing: -0.01em;
+}
+
+.brand-tag {
+  color: var(--muted);
+  font: 400 0.68rem var(--f-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.rt-nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.rt-nav a {
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-decoration: none;
+  padding: 8px 0;
+}
+
+.rt-nav a:hover {
+  color: var(--ink);
+}
+
+.rt-nav a.active {
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.theme-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0.95rem;
+}
+
 .top {
   display: flex;
   flex-wrap: wrap;
@@ -1164,4 +1228,35 @@ footer a {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .brand-tag {
+    display: none;
+  }
+
+  .rt-top {
+    min-height: 64px;
+    gap: 12px;
+  }
+
+  .brand-name {
+    font-size: 1.04rem;
+    white-space: nowrap;
+  }
+
+  .rt-nav {
+    gap: 10px;
+  }
+
+  .rt-nav a {
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+
+  .theme-btn {
+    width: 32px;
+    height: 32px;
+    font-size: 0.82rem;
+  }
 }

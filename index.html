@@ -27,18 +27,21 @@
 </head>
 <body>
   <div class="wrap">
-    <header class="top">
-      <div class="top-title">
-        <h1>Endless Treasure</h1>
-        <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud.</p>
-      </div>
-      <div class="top-actions">
-        <a class="btn find-root-link" id="findRootLink" href="roots.html">Find the Root</a>
-        <button id="themeToggle" class="btn icon-btn" type="button" title="Toggle theme (Auto / Light / Dark)" aria-label="Toggle theme">
+    <header class="rt-top">
+      <a class="brand" href="index.html">
+        <span class="brand-name">Endless Treasure</span>
+        <span class="brand-tag">Scripture journey</span>
+      </a>
+      <nav class="rt-nav" aria-label="Site">
+        <a class="active" href="index.html" aria-current="page">Journey</a>
+        <a id="findRootLink" href="roots.html">Find the Root</a>
+        <button class="btn icon-btn theme-btn" id="themeToggle" type="button" title="Toggle theme (Auto / Light / Dark)" aria-label="Toggle theme">
           <span id="themeIcon" aria-hidden="true">🌓</span>
         </button>
-      </div>
+      </nav>
     </header>
+
+    <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud.</p>
 
     <main class="app">
       <section class="left">
