@@ -41,16 +41,16 @@
       </nav>
     </header>
 
-    <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud.</p>
+    <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud. Combine seeds with <b>+</b> or <b>;</b> to stay on a shared theme.</p>
 
     <main class="app">
       <section class="left">
         <!-- Input & Topic Search -->
         <form id="seedForm" class="seed" autocomplete="off">
           <label class="sr" for="q">Verse or topic</label>
-          <input id="q" type="text" placeholder="John 3:16, Psalm 23, or a topic like forgiveness" spellcheck="false">
+          <input id="q" type="text" placeholder="John 3:16, Psalm 23, forgiveness, or love + mercy" spellcheck="false">
           <button class="btn primary" type="submit">Start</button>
-          <button class="btn browse-btn" id="browseBible" type="button" aria-haspopup="dialog" aria-controls="referenceSheet">Browse Bible</button>
+          <button class="btn browse-btn" id="browseBible" type="button" aria-expanded="false" aria-controls="bibleBrowser">Browse Bible</button>
         </form>
 
         <!-- Suggested Seeds -->
@@ -61,15 +61,23 @@
           <button class="chip" type="button">forgiveness</button>
           <button class="chip" type="button">rest</button>
           <button class="chip" type="button">Isaiah 53</button>
+          <button class="chip" type="button">love + mercy</button>
+          <button class="chip" type="button">Exodus 34:6-7 + 1 John 4:16</button>
         </div>
 
-        <dialog class="reference-sheet" id="referenceSheet" aria-labelledby="referenceTitle">
-          <div class="reference-head">
+        <section class="bible-browser" id="bibleBrowser" hidden aria-labelledby="bibleBrowserTitle">
+          <div class="bb-head">
             <div>
-              <h2 id="referenceTitle">Browse the Bible</h2>
-              <p>Choose a book, chapter, and verse range.</p>
+              <h2 id="bibleBrowserTitle">Browse the Bible</h2>
+              <p>Choose a book, chapter, and verse range. The text updates as you choose.</p>
             </div>
-            <button class="btn reference-close" id="closeReference" type="button" aria-label="Close Bible browser">×</button>
+            <div class="bb-head-actions">
+              <div class="bb-version" role="group" aria-label="Bible version">
+                <button class="bb-ver" type="button" data-version="kjv" aria-pressed="false">KJV</button>
+                <button class="bb-ver" type="button" data-version="bsb" aria-pressed="false">BSB</button>
+              </div>
+              <button class="btn reference-close" id="closeReference" type="button" aria-label="Close Bible browser">×</button>
+            </div>
           </div>
           <div class="reference-grid">
             <label>Book<select id="refBook" autocomplete="off"></select></label>
@@ -78,11 +86,12 @@
             <label>Through verse<select id="refTo" autocomplete="off"></select></label>
           </div>
           <p class="reference-summary" id="referenceSummary" aria-live="polite"></p>
+          <div class="bb-verses" id="bibleVerses" aria-label="Chapter verses"></div>
           <div class="reference-actions">
-            <button class="btn" id="cancelReference" type="button">Cancel</button>
+            <button class="btn" id="cancelReference" type="button">Close</button>
             <button class="btn primary" id="useReference" type="button">Preview selection</button>
           </div>
-        </dialog>
+        </section>
 
         <!-- Walk setup: scope, version, and pacing set the stage for the journey -->
         <div class="setup">

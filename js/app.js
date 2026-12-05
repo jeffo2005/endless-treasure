@@ -383,6 +383,116 @@
     return buildAnchor(seedV.map(v => [v, 1]), prof);
   }
 
+  /* ---------- Compound Seeds ---------- */
+  // A compound seed joins two or more expressions with + or ;. Every part is
+  // equal-weight, and the walk is hard-constrained to verses that belong to at
+  // least one part (a ref's passage and its cross-references, or a topic's
+  // matching verses). A single seed keeps the existing unconstrained behavior.
+  function splitSeedExpressions(q) {
+    return q.split(/[+;\n]+/).map(s => s.trim()).filter(Boolean);
+  }
+
+  // Every verse matching any term in a topic, using the same stemming/prefix
+  // rules as searchTopic but without its top-40 display cap.
+  function topicHitVerses(q) {
+    if (!IDX) buildIndex();
+    const terms = [...new Set((q.toLowerCase().match(/[a-z]+/g) || []).filter(w => !STOP.has(w)).map(stem))];
+    const verses = new Set();
+    for (const t of terms) {
+      const tid = IDX.ids.get(t);
+      if (tid !== undefined) for (const v of IDX.post[tid]) verses.add(v);
+      if (t.length >= 5) {
+        let n = 0;
+        for (const [s, id] of IDX.ids) {
+          if (id !== tid && s.length <= t.length + 2 && s.startsWith(t)) {
+            for (const v of IDX.post[id]) verses.add(v);
+            if (++n >= 12) break;
+          }
+        }
+      }
+    }
+    return verses;
+  }
+
+  function buildCompound(parts) {
+    if (!IDX) buildIndex();
+    if (!GR) buildGraph();
+    const parsed = parts.map(part => {
+      const r = parseRef(part);
+      return r ? { type: 'ref', r } : { type: 'topic', q: part, res: searchTopic(part) };
+    });
+    for (const item of parsed) {
+      if (item.type === 'ref' && item.r.error) return { error: item.r.error };
+      if (item.type === 'topic' && !item.res.ids.length) {
+        return { error: 'No verses matched “' + item.q + '” in this combined seed.' };
+      }
+    }
+    const refCount = parsed.filter(x => x.type === 'ref').length;
+    const topicCount = parsed.length - refCount;
+    const refUnit = refCount ? 1 / refCount : 0;
+    const topicUnit = topicCount ? 1 / topicCount : 0;
+
+    const seedWeights = new Map();
+    const prof = new Map();
+    const bumpProf = (v, x) => {
+      for (const id of IDX.vstems[v]) prof.set(id, (prof.get(id) || 0) + x);
+    };
+    const theme = new Set();
+    const labels = [];
+    let startVerse = null;
+
+    for (const item of parsed) {
+      if (item.type === 'ref') {
+        const r = item.r;
+        const vs = [];
+        if (r.chapterOnly) {
+          const k = chapOf(r.i);
+          for (let v = 0; v < Math.min(CH[k][2], 40); v++) vs.push(chapStart[k] + v);
+        } else {
+          for (let k = 0; k < r.n; k++) vs.push(r.i + k);
+        }
+        const w = refUnit / Math.max(1, vs.length);
+        for (const v of vs) {
+          seedWeights.set(v, (seedWeights.get(v) || 0) + w);
+          theme.add(v);
+          bumpProf(v, w);
+          const e = ADJ[v];
+          const lim = Math.min(e.length, 18);
+          for (let k = 0; k < lim; k += 3) {
+            theme.add(e[k]);
+            bumpProf(e[k], 0.25 * w);
+          }
+          const inc = INADJ[v];
+          for (let k = 0; k < inc.length; k += 2) theme.add(inc[k]);
+        }
+        labels.push(r.label);
+        if (startVerse == null) startVerse = r.i;
+      } else {
+        const res = item.res;
+        const ids = res.ids.slice(0, 40);
+        let wsum = 0;
+        const ws = ids.map((v, k) => { const x = 1 / (1 + k / 8); wsum += x; return x; });
+        ids.forEach((v, k) => {
+          seedWeights.set(v, (seedWeights.get(v) || 0) + topicUnit * ws[k] / wsum);
+          theme.add(v);
+        });
+        for (const [id, m] of res.match) prof.set(id, (prof.get(id) || 0) + 3 * m * topicUnit);
+        res.ids.slice(0, 25).forEach((v, k) => {
+          const x = 0.35 / (1 + k / 8) * topicUnit;
+          for (const id of IDX.vstems[v]) prof.set(id, (prof.get(id) || 0) + x);
+        });
+        for (const v of topicHitVerses(item.q)) theme.add(v);
+        labels.push('“' + item.q + '”');
+        if (startVerse == null && res.ids.length) startVerse = res.ids[0];
+      }
+    }
+
+    if (startVerse == null || !seedWeights.size || !theme.size) {
+      return { error: 'These seeds do not share any verses to walk.' };
+    }
+    return { A: buildAnchor([...seedWeights], prof), theme, labels, startVerse };
+  }
+
   function poolSize(v) {
     return Math.round(44 * Math.pow(2500 / 44, v / 100));
   }
@@ -415,13 +525,13 @@
       let ni = cur.i + cur.n;
       if (CAT === 'all') {
         if (ni >= TEXT.length) ni = 0;
-        if (kOk(ni) && ok(ni)) return { i: ni, n: 1, via: 'next', from: cur.i };
+        if (kOk(ni) && themeOK(ni) && ok(ni)) return { i: ni, n: 1, via: 'next', from: cur.i };
       } else {
         // Search the whole canon, wrapping once, so even a long gap between
         // categories cannot prevent the read-on path from finding scope.
         for (let d = 0; d < TEXT.length; d++) {
           const v = (ni + d) % TEXT.length;
-          if (catOK(v) && kOk(v) && ok(v)) return { i: v, n: 1, via: 'next', from: cur.i };
+          if (catOK(v) && themeOK(v) && kOk(v) && ok(v)) return { i: v, n: 1, via: 'next', from: cur.i };
         }
       }
     }
@@ -429,7 +539,7 @@
     if (!GR) buildGraph();
     const cand = new Map();
     const add = (t, n, votes, mul) => {
-      if (t === cur.i || !kOk(t) || !ok(t) || !spanInScope(t, n)) return;
+      if (t === cur.i || !themeOK(t) || !kOk(t) || !ok(t) || !spanInScope(t, n)) return;
       const w = Math.pow(Math.max(votes, 1), 0.7) * Math.pow(0.25 + A.rel[t], 2) * mul * (S.last.has(t) ? 0.4 : 1);
       const o = cand.get(t);
       if (!o || w > o.w) cand.set(t, { t, n, votes, w });
@@ -450,19 +560,19 @@
       const v = A.order[Math.floor(rand() * Math.min(K, TEXT.length))];
       if (v !== cur.i) pool.push(v);
     }
-    let fresh = pool.filter(ok).filter(catOK);
+    let fresh = pool.filter(ok).filter(themeOK).filter(catOK);
     if (!fresh.length) {
       // Widen: first unused in-scope verse in relevance order.
       for (let k = 0; k < A.order.length; k++) {
         const v = A.order[k];
-        if (v !== cur.i && kOk(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
+        if (v !== cur.i && kOk(v) && themeOK(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
       }
     }
     if (!fresh.length) {
       // Last resort within scope: nearest in-scope verse ahead in Bible order.
       for (let d = 1; d < TEXT.length; d++) {
         const v = (cur.i + d) % TEXT.length;
-        if (kOk(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
+        if (kOk(v) && themeOK(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
       }
     }
     if (fresh.length) {
@@ -471,9 +581,11 @@
     }
     // Cooldown can exhaust every fresh scoped verse. The final fallback must
     // still honor scope rather than selecting an arbitrary top-K pool item.
-    const fallbackPool = CAT === 'all'
-      ? pool
-      : Array.from({ length: TEXT.length }, (_, v) => v).filter(v => catOK(v) && v !== cur.i);
+    let fallbackPool = CAT === 'all'
+      ? pool.filter(themeOK)
+      : Array.from({ length: TEXT.length }, (_, v) => v).filter(v => catOK(v) && themeOK(v) && v !== cur.i);
+    if (!fallbackPool.length) fallbackPool = THEME ? Array.from(THEME).filter(v => v !== cur.i) : pool;
+    if (!fallbackPool.length) return { i: cur.i, n: 1, via: 'return', from: cur.i };
     let oldest = fallbackPool[0];
     for (const v of fallbackPool) {
       if ((S.last.get(v) ?? -1) < (S.last.get(oldest) ?? -1)) oldest = v;
@@ -585,6 +697,7 @@
     if (tag) tag.textContent = BIBLES[BIBLE].short;
     document.documentElement.dataset.bible = BIBLE;
     updateFloatMeta();
+    syncBrowserVersion();
   }
 
   function stepIsOmitted(step) {
@@ -644,6 +757,7 @@
         $('seedNote').textContent = '';
       }
     }
+    if ($('bibleBrowser') && !$('bibleBrowser').hidden) renderChapterVerses();
   }
 
   function setBible(id) {
@@ -1209,7 +1323,9 @@
   let cur = { i: 0, n: 1, via: 'seed' }, running = false, token = 0, omittedStep = null;
   const trail = [];
   let PL = null;
-  let A = null, S = { step: 0, last: new Map() };
+  let A = null, A_SPEC = null, S = { step: 0, last: new Map() };
+  let THEME = null;   // hard verse set for a compound seed (null = ordinary walk)
+  const JOURNEY_KEY = 'et_journey_state';
   const pickFrom = arr => arr[Math.floor(rand() * arr.length)];
   const K = () => poolSize(+$('focus').value);
 
@@ -1252,6 +1368,10 @@
     const c = CAT_BOOKS[CAT];
     return !c || c.has(CH[chapOf(i)][0]);
   };
+
+  // Compound seeds add a hard relevance gate on top of scope. Ordinary walks
+  // leave THEME null, so the existing behavior is unchanged.
+  const themeOK = v => !THEME || THEME.has(v);
 
   const spanInScope = (i, n) => {
     for (let k = 0; k < n; k++) if (!catOK(i + k)) return false;
@@ -1379,8 +1499,10 @@
     renderNext();
   }
 
-  function setAnchor(a) {
+  function setAnchor(a, spec) {
     A = a;
+    A_SPEC = spec || null;
+    THEME = null;
     S = { step: 0, last: new Map() };
     PL = null;
     $('shuffleWrap').hidden = true;
@@ -1388,7 +1510,7 @@
   }
 
   function ensureAnchor() {
-    if (!A) setAnchor(anchorFromRef(cur.i, cur.n, false));
+    if (!A) setAnchor(anchorFromRef(cur.i, cur.n, false), { type: 'ref', i: cur.i, n: cur.n, whole: false });
   }
 
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1621,7 +1743,7 @@
       '<a class="word-root-link" href="roots.html?word=' + encodeURIComponent(active || c[0].id) + '">Explore this word family →</a>';
   }
 
-  function startWordList(ids, label) {
+  function startWordList(ids, label, fromVerse) {
     ids = Array.from(new Set(ids)).filter(id => SW.d[id] && SW.o[id]);
     if (!ids.length) return false;
     const id = ids[0];
@@ -1644,16 +1766,28 @@
       $('seedNote').textContent = 'Playing all ' + base.length + ' verses with ' + title + ' ' + ($('shuffle').checked ? 'in shuffled order.' : 'in Bible order.');
     }
     applyShuffle();
+    // A family walk started from a verse opens at that verse when it belongs to
+    // the family. Otherwise continue from the next occurrence in Bible order.
+    if (Number.isInteger(fromVerse) && fromVerse >= 0 && fromVerse < TEXT.length) {
+      let p = PL.list.indexOf(fromVerse);
+      if (p < 0 && !$('shuffle').checked) {
+        p = PL.list.findIndex(v => v >= fromVerse);
+        if (p < 0) p = 0;
+      }
+      if (p >= 0) PL.pos = p;
+    }
     $('versePreview').hidden = true;
-    if ($('words').dataset.mode === 'verse' && lastRoot) renderRootPicker(lastRoot.v, lastRoot.word, id);
+    if ($('words').dataset.mode === 'verse' && lastRoot) renderRootPicker(lastRoot.v, lastRoot.word, id, true);
     else if ($('words').dataset.q) renderPicker($('words').dataset.q, id);
     else $('words').hidden = true;
-    go(wordStep(0));
+    const step = wordStep(PL.pos);
+    show(step);
+    go(step);
     return true;
   }
 
-  function startWord(id) {
-    return startWordList([id], '');
+  function startWord(id, fromVerse) {
+    return startWordList([id], '', fromVerse);
   }
 
   /* ---------- Verse Preview: word-as-seed choice ---------- */
@@ -1667,6 +1801,172 @@
     box.dataset.mode = '';
     $('wlist').innerHTML = '';
     lastRoot = null;
+  }
+
+  /* ---------- Journey continuity (same tab only) ---------- */
+  // The journey lives on index.html while root study lives on roots.html.
+  // Persist the working journey in sessionStorage so the Journey link (and the
+  // browser back button) return to the exact verse, word list, picker, scope and
+  // translation instead of restarting at the default seed. A fresh tab starts
+  // fresh, matching the root page's session-only memory.
+  function savedStep(o) {
+    if (!o || !Number.isInteger(o.i) || o.i < 0 || o.i >= TEXT.length) return null;
+    const n = Math.max(1, Math.min(Number.isInteger(o.n) ? o.n : 1, spanOf(o.i, o.n || 1)));
+    const s = { i: o.i, n, via: typeof o.via === 'string' ? o.via : 'seed', shown: true };
+    if (Number.isInteger(o.from)) s.from = o.from;
+    if (Number.isInteger(o.votes)) s.votes = o.votes;
+    if (Number.isInteger(o.k)) s.k = o.k;
+    if (Number.isInteger(o.total)) s.total = o.total;
+    return s;
+  }
+
+  function saveJourneyState() {
+    try {
+      if (!A) ensureAnchor();
+      const box = $('words');
+      const state = {
+        v: 1,
+        cur: cur,
+        trail: trail,
+        S: { step: S.step, last: Array.from(S.last) },
+        anchor: A_SPEC,
+        pl: PL ? { id: PL.id, ids: PL.ids, label: PL.label, base: PL.base, filt: PL.filt, list: PL.list, pos: PL.pos } : null,
+        bible: BIBLE,
+        cat: CAT,
+        shuffle: !!$('shuffle').checked,
+        vp: VP,
+        vpVisible: !$('versePreview').hidden,
+        picker: {
+          mode: box.dataset.mode || '',
+          q: box.dataset.q || '',
+          root: lastRoot ? { v: lastRoot.v, word: lastRoot.word } : null,
+          visible: !box.hidden
+        },
+        note: $('seedNote').innerHTML,
+        q: $('q').value
+      };
+      sessionStorage.setItem(JOURNEY_KEY, JSON.stringify(state));
+    } catch (e) {}
+  }
+
+  function readJourneyState() {
+    try {
+      const raw = sessionStorage.getItem(JOURNEY_KEY);
+      if (!raw) return null;
+      const state = JSON.parse(raw);
+      return state && state.v === 1 ? state : null;
+    } catch (e) { return null; }
+  }
+
+  async function restoreJourneyState(st) {
+    const ct = savedStep(st.cur);
+    if (!ct) return false;
+    if (st.bible === 'bsb') {
+      try { await loadBSB(); } catch (e) { st.bible = 'kjv'; }
+    }
+    setBible(st.bible === 'bsb' && BSB ? 'bsb' : 'kjv');
+    if (st.cat in CATS) setCat(st.cat, true);
+
+    A_SPEC = st.anchor && typeof st.anchor === 'object' ? st.anchor : null;
+    THEME = null;
+    if (A_SPEC && A_SPEC.type === 'ref' && Number.isInteger(A_SPEC.i)) {
+      A = anchorFromRef(A_SPEC.i, A_SPEC.n || 1, !!A_SPEC.whole);
+    } else if (A_SPEC && A_SPEC.type === 'topic' && typeof A_SPEC.q === 'string') {
+      const res = searchTopic(A_SPEC.q);
+      A = anchorFromTopic(res);
+    } else if (A_SPEC && A_SPEC.type === 'compound' && Array.isArray(A_SPEC.parts) && A_SPEC.parts.length > 1) {
+      const built = buildCompound(A_SPEC.parts);
+      if (built.error) {
+        A = anchorFromRef(ct.i, ct.n, false);
+        A_SPEC = { type: 'ref', i: ct.i, n: ct.n, whole: false };
+      } else {
+        A = built.A;
+        THEME = built.theme;
+        A_SPEC = { type: 'compound', parts: A_SPEC.parts.slice() };
+      }
+    } else {
+      A = anchorFromRef(ct.i, ct.n, false);
+      A_SPEC = { type: 'ref', i: ct.i, n: ct.n, whole: false };
+    }
+
+    trail.length = 0;
+    for (const o of (Array.isArray(st.trail) ? st.trail : [])) {
+      const s = savedStep(o);
+      if (s) trail.push(s);
+    }
+    if (!trail.length || trail[0].i !== ct.i || trail[0].n !== ct.n) trail.unshift(ct);
+    if (trail.length > 80) trail.length = 80;
+
+    cur = ct;
+    S = { step: 0, last: new Map() };
+    if (st.S && Number.isInteger(st.S.step)) S.step = Math.max(0, st.S.step);
+    if (st.S && Array.isArray(st.S.last)) {
+      for (const pair of st.S.last) {
+        if (Array.isArray(pair) && Number.isInteger(pair[0]) && Number.isInteger(pair[1])) {
+          S.last.set(pair[0], pair[1]);
+        }
+      }
+    }
+    S.step = Math.max(S.step, trail.length);
+
+    PL = null;
+    if (st.pl && Array.isArray(st.pl.ids) && st.pl.ids.length) {
+      const ids = st.pl.ids.filter(id => SW.d[id] && SW.o[id]);
+      if (ids.length) {
+        const ok = v => Number.isInteger(v) && v >= 0 && v < TEXT.length;
+        const base = Array.isArray(st.pl.base) && st.pl.base.length ? st.pl.base.filter(ok) : occOfMany(ids);
+        const filt = Array.isArray(st.pl.filt) && st.pl.filt.length ? st.pl.filt.filter(ok) : null;
+        const list = Array.isArray(st.pl.list) && st.pl.list.length ? st.pl.list.filter(ok) : (filt || base);
+        PL = {
+          id: ids.indexOf(st.pl.id) >= 0 ? st.pl.id : ids[0],
+          ids,
+          label: typeof st.pl.label === 'string' ? st.pl.label : '',
+          base: base.length ? base : occOfMany(ids),
+          filt: filt && filt.length ? filt : null,
+          list: list.length ? list : base,
+          pos: Math.max(0, Math.min(Number.isInteger(st.pl.pos) ? st.pl.pos : 0, Math.max(0, list.length - 1)))
+        };
+        if (PL.pos >= PL.list.length) PL.pos = 0;
+        const rootLink = $('findRootLink');
+        if (rootLink) rootLink.href = 'roots.html?word=' + encodeURIComponent(PL.id);
+        try { sessionStorage.setItem('et_root_last', PL.id); } catch (e) {}
+      }
+    }
+    $('shuffle').checked = !!st.shuffle;
+    $('shuffleWrap').hidden = !PL;
+
+    let grey = PL ? PL.base : null;
+    if (!grey && THEME) grey = Array.from(THEME);
+    if (!grey && A_SPEC && A_SPEC.type === 'topic') {
+      try { grey = searchTopic(A_SPEC.q).ids; } catch (e) { grey = null; }
+    }
+    updateCatGrey(grey);
+
+    VP = null;
+    $('versePreview').hidden = true;
+    if (st.vp && Number.isInteger(st.vp.i)) {
+      const vp = { i: st.vp.i, n: Math.max(1, st.vp.n || 1), label: st.vp.label || refOf(st.vp.i, st.vp.n || 1) };
+      showVersePreview(vp);
+      if (!st.vpVisible) { $('versePreview').hidden = true; VP = null; }
+    }
+
+    const box = $('words');
+    const pk = st.picker || {};
+    box.dataset.q = typeof pk.q === 'string' ? pk.q : '';
+    box.dataset.mode = typeof pk.mode === 'string' ? pk.mode : '';
+    box.hidden = true;
+    lastRoot = pk.root && Number.isInteger(pk.root.v) ? { v: pk.root.v, word: pk.root.word || '' } : null;
+    if (pk.visible && pk.mode === 'verse' && lastRoot) {
+      renderRootPicker(lastRoot.v, lastRoot.word, PL ? PL.id : undefined, true);
+    } else if (pk.visible && pk.mode === 'topic' && pk.q) {
+      renderPicker(pk.q, PL ? PL.id : undefined);
+    }
+
+    $('q').value = typeof st.q === 'string' ? st.q : '';
+    show(cur);
+    if (typeof st.note === 'string') $('seedNote').innerHTML = st.note;
+    renderNext();
+    return true;
   }
 
   function showVersePreview(r) {
@@ -1728,7 +2028,7 @@
   }
 
   // Root-word picker for one word of a specific verse
-  function renderRootPicker(v, word, active) {
+  function renderRootPicker(v, word, active, quiet) {
     if (!IDX) buildIndex();
     lastRoot = { v, word };
     const box = $('words');
@@ -1773,13 +2073,39 @@
           '<span class="wg">KJV: ' + esc(d[3]) + '</span></button>';
       }).join('') +
       '<a class="word-root-link" href="roots.html?word=' + encodeURIComponent(active || shown[0]) + '">Explore this word family →</a>';
-    if (shown.length) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (shown.length && !quiet) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   /* ---------- Starting Points ---------- */
+  function startCompound(parts) {
+    const note = $('seedNote');
+    closeReferenceBrowser(false);
+    clearPickerContext();
+    $('versePreview').hidden = true;
+    const built = buildCompound(parts);
+    if (built.error) {
+      note.textContent = built.error;
+      return;
+    }
+    setAnchor(built.A, { type: 'compound', parts: parts.slice() });
+    THEME = built.theme;
+    updateCatGrey(Array.from(built.theme));
+    note.textContent = 'Walking the combined theme: ' + built.labels.join(' + ') + scopeSuffix() +
+      '. The walk stays within verses that share this theme.';
+    const step = { i: built.startVerse, n: 1, via: 'seed' };
+    show(step);
+    go(step);
+  }
+
   function start(q) {
     q = q.trim();
     if (!q) return;
+    closeReferenceBrowser(false);
+    const parts = splitSeedExpressions(q);
+    if (parts.length > 1) {
+      startCompound(parts);
+      return;
+    }
     const note = $('seedNote');
     clearPickerContext();
     $('versePreview').hidden = true;
@@ -1791,7 +2117,7 @@
     if (r) {
       if (r.chapterOnly) {
         note.textContent = 'Working out which verses stay close to ' + r.label + '…';
-        setAnchor(anchorFromRef(r.i, r.n, r.chapterOnly));
+        setAnchor(anchorFromRef(r.i, r.n, r.chapterOnly), { type: 'ref', i: r.i, n: r.n, whole: !!r.chapterOnly });
         note.textContent = 'Starting at ' + r.label + ' and staying close to its theme' + scopeSuffix() + '.';
         go({ i: r.i, n: r.n, via: 'seed' });
         return;
@@ -1821,7 +2147,7 @@
         : 'No verses matched "' + q + '". The King James wording may differ, so try another word or a reference such as John 3:16.';
       return;
     }
-    setAnchor(anchorFromTopic(res));
+    setAnchor(anchorFromTopic(res), { type: 'topic', q });
     updateCatGrey(res.ids);
     const top = res.ids.filter(catOK);
     let s;
@@ -1889,7 +2215,7 @@
 
   $('vpWholeVerse').addEventListener('click', () => {
     if (!VP) return;
-    setAnchor(anchorFromRef(VP.i, VP.n, false));
+    setAnchor(anchorFromRef(VP.i, VP.n, false), { type: 'ref', i: VP.i, n: VP.n, whole: false });
     $('versePreview').hidden = true;
     clearPickerContext();
     $('seedNote').textContent = 'Starting at ' + VP.label + ' and staying close to it' + scopeSuffix() + '.';
@@ -1902,8 +2228,11 @@
     renderRootPicker(+b.dataset.v, b.dataset.w);
   });
 
-  // ---------- Native-select Bible reference browser ----------
-  const referenceSheet = $('referenceSheet');
+  // ---------- Inline Bible browser ----------
+  // Single-range selection for now. The compound-seed engine landed first, so
+  // multi-select can later feed it directly without reworking this layout.
+  const bibleBrowser = $('bibleBrowser');
+  const bbBrowse = $('browseBible');
   const refBook = $('refBook'), refChapter = $('refChapter');
   const refFrom = $('refFrom'), refTo = $('refTo');
 
@@ -1922,12 +2251,45 @@
     return chapIdx.get(book + ':' + chapter);
   }
 
+  function syncBrowserVersion() {
+    const box = $('bibleBrowser');
+    if (!box) return;
+    box.querySelectorAll('.bb-ver').forEach(b => {
+      b.setAttribute('aria-pressed', b.dataset.version === BIBLE ? 'true' : 'false');
+    });
+  }
+
   function refreshReferenceSummary() {
     const book = +refBook.value, chapter = +refChapter.value;
     const from = +refFrom.value, to = +refTo.value;
     const count = to - from + 1;
     $('referenceSummary').textContent = BOOKS[book] + ' ' + chapter + ':' + from +
       (to > from ? '–' + to : '') + ' · ' + count + (count === 1 ? ' verse' : ' verses');
+  }
+
+  function renderChapterVerses() {
+    const box = $('bibleVerses');
+    if (!box) return;
+    const k = selectedChapterIndex();
+    if (k == null) { box.innerHTML = ''; return; }
+    const from = +refFrom.value, to = +refTo.value;
+    const start = chapStart[k], count = CH[k][2];
+    let html = '';
+    for (let v = 1; v <= count; v++) {
+      const t = VTEXT[start + v - 1];
+      const inRange = v >= from && v <= to;
+      html += '<button class="bb-verse' + (inRange ? ' is-range' : '') + '" type="button" data-v="' + v +
+        '" aria-pressed="' + inRange + '" title="Select verse ' + v + '; Shift-click to extend the range">' +
+        '<span class="bb-vnum">' + v + '</span>' +
+        '<span class="bb-vtext">' + (t ? esc(t) : '<span class="omitted">Not included in the Berean Standard Bible.</span>') + '</span>' +
+        '</button>';
+    }
+    box.innerHTML = html;
+    const sel = box.querySelector('.is-range');
+    if (sel) {
+      const top = sel.offsetTop - box.clientHeight / 2 + sel.clientHeight / 2;
+      box.scrollTop = Math.max(0, top);
+    }
   }
 
   function refreshReferenceVerses(from = 1, to = from) {
@@ -1940,6 +2302,7 @@
     setNumericOptions(refFrom, verses, from);
     setNumericOptions(refTo, verses.slice(from - 1), to);
     refreshReferenceSummary();
+    renderChapterVerses();
   }
 
   function refreshReferenceChapters(book, chapter = 1, verse = 1, endVerse = verse) {
@@ -1948,10 +2311,19 @@
     refreshReferenceVerses(verse, endVerse);
   }
 
-  function openReferenceSheet() {
-    const k = chapOf(cur.i), book = CH[k][0], chapter = CH[k][1];
-    const verse = cur.i - chapStart[k] + 1;
-    const endVerse = Math.min(CH[k][2], verse + Math.max(1, cur.n) - 1);
+  function closeReferenceBrowser(focusBrowse) {
+    if (!bibleBrowser) return;
+    bibleBrowser.hidden = true;
+    if (bbBrowse) bbBrowse.setAttribute('aria-expanded', 'false');
+    if (focusBrowse) bbBrowse.focus();
+  }
+
+  function openReferenceBrowser() {
+    if (!bibleBrowser.hidden) { closeReferenceBrowser(true); return; }
+    const at = (VP && !$('versePreview').hidden) ? VP : cur;
+    const k = chapOf(at.i), book = CH[k][0], chapter = CH[k][1];
+    const verse = at.i - chapStart[k] + 1;
+    const endVerse = Math.min(CH[k][2], verse + Math.max(1, at.n) - 1);
     if (!refBook.options.length) {
       BOOKS.forEach((name, index) => {
         const option = document.createElement('option');
@@ -1962,24 +2334,45 @@
     }
     refBook.value = String(book);
     refreshReferenceChapters(book, chapter, verse, endVerse);
-    referenceSheet.showModal();
+    syncBrowserVersion();
+    bibleBrowser.hidden = false;
+    bbBrowse.setAttribute('aria-expanded', 'true');
+    bibleBrowser.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    refBook.focus();
   }
 
-  $('browseBible').addEventListener('click', openReferenceSheet);
-  $('closeReference').addEventListener('click', () => referenceSheet.close());
-  $('cancelReference').addEventListener('click', () => referenceSheet.close());
-  referenceSheet.addEventListener('click', e => {
-    if (e.target === referenceSheet) referenceSheet.close();
+  function useReferenceSelection() {
+    const k = selectedChapterIndex();
+    if (k == null) return;
+    const book = +refBook.value, chapter = +refChapter.value;
+    const from = +refFrom.value, to = +refTo.value;
+    const ref = BOOKS[book] + ' ' + chapter + ':' + from + (to > from ? '-' + to : '');
+    $('q').value = ref;
+    closeReferenceBrowser(false);
+    start(ref);
+  }
+
+  bbBrowse.addEventListener('click', openReferenceBrowser);
+  $('closeReference').addEventListener('click', () => closeReferenceBrowser(true));
+  $('cancelReference').addEventListener('click', () => closeReferenceBrowser(true));
+  bibleBrowser.addEventListener('click', e => {
+    const ver = e.target.closest('.bb-ver');
+    if (ver) chooseBible(ver.dataset.version);
+  });
+  $('bibleVerses').addEventListener('click', e => {
+    const b = e.target.closest('.bb-verse');
+    if (!b) return;
+    const v = +b.dataset.v;
+    if (e.shiftKey) refreshReferenceVerses(Math.min(+refFrom.value, v), Math.max(+refFrom.value, v));
+    else refreshReferenceVerses(v, v);
   });
   refBook.addEventListener('change', () => refreshReferenceChapters(+refBook.value));
   refChapter.addEventListener('change', () => refreshReferenceVerses());
   refFrom.addEventListener('change', () => refreshReferenceVerses(+refFrom.value, +refTo.value));
-  refTo.addEventListener('change', refreshReferenceSummary);
-  $('useReference').addEventListener('click', () => {
-    const ref = $('referenceSummary').textContent.split(' · ')[0].replace('–', '-');
-    $('q').value = ref;
-    referenceSheet.close();
-    start(ref);
+  refTo.addEventListener('change', () => { refreshReferenceSummary(); renderChapterVerses(); });
+  $('useReference').addEventListener('click', useReferenceSelection);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !bibleBrowser.hidden) closeReferenceBrowser(true);
   });
 
   $('chips').addEventListener('click', e => {
@@ -2097,7 +2490,7 @@
     const clearingWordJourney = !!PL;
     const resumePlayback = clearingWordJourney && running;
     const seed = clearingWordJourney ? { i: cur.i, n: cur.n, via: 'seed' } : null;
-    if (clearingWordJourney) setAnchor(anchorFromRef(cur.i, cur.n, false));
+    if (clearingWordJourney) setAnchor(anchorFromRef(cur.i, cur.n, false), { type: 'ref', i: cur.i, n: cur.n, whole: false });
     clearPickerContext();
     updateCatGrey(null);
     setCat('all');
@@ -2115,7 +2508,7 @@
     const b = e.target.closest('button');
     if (!b) return;
     const s = trail[+b.dataset.k];
-    setAnchor(anchorFromRef(s.i, s.n, false));
+    setAnchor(anchorFromRef(s.i, s.n, false), { type: 'ref', i: s.i, n: s.n, whole: false });
     $('seedNote').textContent = 'Now staying close to ' + refOf(s.i, s.n) + '.';
     go({ i: s.i, n: s.n, via: 'seed' });
   });
@@ -2219,21 +2612,54 @@
   // Initialize View
   show(cur);
   syncFloatVisibility();
+
+  // Leaving for Find the Root: persist the working journey, and carry the
+  // origin verse so a family walk can open there on the way back.
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a) return;
+    let u;
+    try { u = new URL(a.getAttribute('href'), window.location.href); } catch (err) { return; }
+    if (!/(^|\/)roots\.html$/.test(u.pathname)) return;
+    const wordLink = a.classList.contains('word-root-link') || !!a.closest('.word-root-link');
+    let origin = cur.i;
+    if (wordLink && lastRoot && Number.isInteger(lastRoot.v)) origin = lastRoot.v;
+    else if (wordLink && VP && !$('versePreview').hidden) origin = VP.i;
+    if (Number.isInteger(origin) && origin >= 0 && origin < TEXT.length) {
+      u.searchParams.set('from', String(origin));
+    }
+    a.setAttribute('href', u.pathname.split('/').pop() + u.search + u.hash);
+    saveJourneyState();
+  }, true);
+  window.addEventListener('pagehide', saveJourneyState);
+
   // Find the Root hands a focused word or a deduplicated family walk back to
   // this page. Keep the existing playback engine as the single audio source.
-  try {
+  async function boot() {
     ensureAnchor();
-    const params = new URLSearchParams(window.location.search);
-    const word = params.get('word');
-    const words = params.get('words');
-    if (words) {
-      const ids = words.split(',').map(id => id.trim().toUpperCase()).filter(id => /^[HG]\d+$/.test(id));
-      const label = params.get('label') || '';
-      if (ids.length) startWordList(ids, label);
-    } else if (word && /^[HG]\d+$/.test(word.trim().toUpperCase())) {
-      startWord(word.trim().toUpperCase());
+    let started = false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const word = params.get('word');
+      const words = params.get('words');
+      const from = parseInt(params.get('from'), 10);
+      const fromVerse = Number.isFinite(from) ? from : null;
+      if (words) {
+        const ids = words.split(',').map(id => id.trim().toUpperCase()).filter(id => /^[HG]\d+$/.test(id));
+        const label = params.get('label') || '';
+        if (ids.length) started = startWordList(ids, label, fromVerse);
+      } else if (word && /^[HG]\d+$/.test(word.trim().toUpperCase())) {
+        started = startWord(word.trim().toUpperCase(), fromVerse);
+      }
+    } catch (e) {}
+    if (!started) {
+      const saved = readJourneyState();
+      if (saved) {
+        try { await restoreJourneyState(saved); } catch (e) {}
+      }
     }
-  } catch (e) {}
+  }
+  boot();
   setTimeout(() => {
     ensureAnchor();
     renderNext();

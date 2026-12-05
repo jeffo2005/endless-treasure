@@ -305,61 +305,74 @@ input[type="text"]::placeholder {
   text-decoration: underline;
 }
 
-/* Bible browser sheet */
-.reference-sheet {
-  position: fixed;
-  inset: auto 0 0;
-  margin: 0 auto;
-  width: min(100%, 620px);
-  max-width: none;
-  max-height: min(85dvh, 700px);
-  overflow: auto;
-  padding: 22px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+/* Inline Bible browser */
+.bible-browser {
+  padding: 18px;
   color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 18px 18px 0 0;
-  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.24);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
 }
 
-.reference-sheet::backdrop {
-  background: rgba(0, 0, 0, 0.48);
-}
-
-.reference-head,
-.reference-actions {
+.bb-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 16px;
 }
 
-.reference-head {
-  margin-bottom: 18px;
-}
-
-.reference-head h2 {
+.bb-head h2 {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.2rem;
 }
 
-.reference-head p {
+.bb-head p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+}
+
+.bb-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.bb-version {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.bb-ver {
+  padding: 6px 9px;
+  color: var(--muted);
+  font: 500 0.74rem var(--f-ui);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.bb-ver[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--accent);
 }
 
 .reference-close {
-  width: 42px;
-  height: 42px;
+  width: 38px;
+  height: 38px;
   padding: 0;
-  font-size: 1.5rem;
+  font-size: 1.4rem;
 }
 
 .reference-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 
 .reference-grid label {
@@ -373,33 +386,88 @@ input[type="text"]::placeholder {
 .reference-grid select {
   width: 100%;
   min-width: 0;
-  min-height: 46px;
+  min-height: 44px;
   color: var(--ink);
   background: var(--bg);
 }
 
 .reference-summary {
   min-height: 1.5em;
-  margin: 18px 0;
+  margin: 14px 0 10px;
   color: var(--accent);
   font: 500 1rem var(--f-mono);
   text-align: center;
 }
 
+.bb-verses {
+  position: relative;
+  max-height: 330px;
+  margin-bottom: 14px;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.bb-verse {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  color: var(--ink);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.bb-verse:last-child {
+  border-bottom: 0;
+}
+
+.bb-verse:hover {
+  background: var(--accent-soft);
+}
+
+.bb-verse.is-range {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.bb-vnum {
+  padding-top: 0.25em;
+  color: var(--muted);
+  font: 500 0.7rem var(--f-mono);
+  text-align: right;
+}
+
+.bb-verse.is-range .bb-vnum {
+  color: var(--accent);
+}
+
+.bb-vtext {
+  font: 400 1rem/1.5 var(--f-verse);
+}
+
+.bb-vtext .omitted {
+  color: var(--muted);
+  font: 400 0.82rem var(--f-ui);
+}
+
 .reference-actions {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
-@media (min-width: 700px) {
-  .reference-sheet {
-    inset: 50% auto auto 50%;
-    bottom: auto;
-    width: min(100% - 40px, 620px);
-    padding: 24px;
-    border-radius: 16px;
-    transform: translate(-50%, -50%);
+@media (min-width: 640px) {
+  .reference-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 

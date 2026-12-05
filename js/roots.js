@@ -98,6 +98,14 @@
   var selected = null;
   var showNames = false;
   var namesHidden = 0;
+  // Verse the visitor came from, if any. Carried in the URL so a family walk
+  // can open at that verse on the journey page.
+  var fromVerse = (function () {
+    try {
+      var v = parseInt(new URLSearchParams(window.location.search).get('from'), 10);
+      return Number.isFinite(v) && v >= 0 ? v : null;
+    } catch (e) { return null; }
+  })();
 
   var input = $('rootQuery');
   var results = $('results');
@@ -115,7 +123,8 @@
   }
 
   function familyUrl(id) {
-    return 'index.html?word=' + encodeURIComponent(id);
+    return 'index.html?word=' + encodeURIComponent(id) +
+      (fromVerse !== null ? '&from=' + fromVerse : '');
   }
 
   function familyIds(f) {
@@ -131,7 +140,8 @@
   function syncUrl(id) {
     try {
       var u = new URL(window.location.href);
-      u.search = '?word=' + encodeURIComponent(id);
+      u.search = '?word=' + encodeURIComponent(id) +
+        (fromVerse !== null ? '&from=' + fromVerse : '');
       history.replaceState(null, '', u.pathname + u.search + u.hash);
     } catch (e) {}
   }
@@ -282,7 +292,8 @@
     walkRoot.hidden = !many;
     if (many) {
       walkRoot.href = 'index.html?words=' + ids.map(encodeURIComponent).join(',') +
-        '&label=' + encodeURIComponent(f.label);
+        '&label=' + encodeURIComponent(f.label) +
+        (fromVerse !== null ? '&from=' + fromVerse : '');
       walkRoot.innerHTML = 'Walk the whole ' + (f.kind === 'h' ? 'root' : 'family') +
         ' <small>' + familyVerseCount(f) + ' verses</small>';
     }
