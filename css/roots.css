@@ -5,6 +5,15 @@
 
 :root {
   --f-heb: "Noto Serif Hebrew", "SBL Hebrew", "Times New Roman", serif;
+  /* Shared padding scale for the root card, family list, and rows. */
+  --pad-root-card: 16px 16px 12px;
+  --pad-family: 18px 22px 14px;
+  --pad-row: 5px 8px;
+  --pad-root-card-sm: 16px 14px 14px;
+  --pad-family-sm: 16px 12px 12px;
+  --pad-row-sm: 8px 4px;
+  --gap-root-head: 16px;
+  --gap-root-title: 14px;
 }
 
 body {
@@ -153,11 +162,15 @@ body {
 .result-reference[disabled] { cursor: wait; opacity: 0.7; }
 .results-reference-error { padding: 10px 14px; color: var(--muted); font-size: 0.82rem; }
 
-.root-verse { max-width: 860px; margin-top: 10px; }
+.root-verse { max-width: 100%; margin-top: 10px; }
 .root-verse .vp-text { font-size: clamp(1.05rem, 2.6vw, 1.5rem); line-height: 1.9; }
 .root-verse .words { margin-top: 4px; }
 .root-verse .words h2 { margin-bottom: 0; }
-.root-verse .vpword { display: inline; }
+.root-verse .vpword {
+  display: inline;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .root-verse-note { max-width: 860px; margin: 8px 0 0; color: var(--muted); font-size: 0.84rem; }
 .root-verse-note:empty { display: none; }
 
@@ -221,11 +234,9 @@ body {
 }
 
 .result-main span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.82rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .result-n {
@@ -298,7 +309,9 @@ body {
 
 /* ---------- Root card ---------- */
 .root-card {
-  padding: 28px 30px 24px;
+  padding: var(--pad-root-card);
+  max-width: 900px;
+  margin: 0 auto;
   overflow: hidden;
 }
 
@@ -306,13 +319,13 @@ body {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 24px;
+  gap: var(--gap-root-head);
 }
 
 .root-title {
   display: flex;
   align-items: center;
-  gap: 22px;
+  gap: var(--gap-root-title);
   min-width: 0;
 }
 
@@ -343,6 +356,7 @@ body {
 
 .root-sub .gloss {
   font: 400 1.06rem/1.3 var(--f-verse);
+  overflow-wrap: anywhere;
 }
 
 .badge {
@@ -529,7 +543,7 @@ body {
 /* ---------- Family list ---------- */
 .family {
   margin-top: 24px;
-  padding: 22px 30px 16px;
+  padding: var(--pad-family);
 }
 
 .family-head {
@@ -556,12 +570,12 @@ body {
 
 .frow {
   display: grid;
-  grid-template-columns: 58px minmax(160px, 1.1fr) minmax(140px, 1fr) 70px;
+  grid-template-columns: 52px minmax(140px, 1fr) minmax(120px, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   width: 100%;
-  min-height: 60px;
-  padding: 6px 8px;
+  min-height: 56px;
+  padding: var(--pad-row);
   margin: 0 -8px;
   border: 0;
   border-bottom: 1px solid var(--line-soft, var(--line));
@@ -612,19 +626,15 @@ body {
 .frow .tr {
   color: var(--muted);
   font: 400 0.64rem var(--f-mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .frow .mean {
   color: var(--muted);
   font-size: 0.84rem;
   line-height: 1.35;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 .frow .count {
@@ -681,7 +691,7 @@ body {
 }
 
 .detail {
-  padding: 20px 22px 18px;
+  padding: 16px 18px 14px;
 }
 
 .rail-kicker {
@@ -712,6 +722,7 @@ body {
   margin: 10px 0 0;
   color: var(--ink);
   font: 400 1rem/1.4 var(--f-verse);
+  overflow-wrap: anywhere;
 }
 
 .detail-stats {
@@ -750,7 +761,7 @@ body {
 }
 
 .note-card {
-  padding: 18px 20px;
+  padding: 16px 18px;
   border: 1px dashed var(--line);
   border-radius: 14px;
 }
@@ -843,7 +854,7 @@ body {
   .result-reference { align-items: flex-start; flex-direction: column; gap: 2px; }
 
   .root-card {
-    padding: 22px 18px 20px;
+    padding: var(--pad-root-card-sm);
   }
 
   .root-head {
@@ -856,7 +867,7 @@ body {
   }
 
   .root-title {
-    gap: 16px;
+    gap: var(--gap-root-title);
     align-items: center;
   }
 
@@ -897,17 +908,17 @@ body {
   }
 
   .family {
-    padding: 18px 16px 14px;
+    padding: var(--pad-family-sm);
   }
 
   .frow {
-    grid-template-columns: minmax(0, 1fr) 62px;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
       "lemma count"
       "mean mean";
     gap: 2px 10px;
-    padding: 10px 6px;
-    margin: 0 -6px;
+    padding: var(--pad-row-sm);
+    margin: 0 -4px;
   }
 
   .frow .tag {
@@ -921,7 +932,6 @@ body {
   .frow .mean {
     grid-area: mean;
     font-size: 0.78rem;
-    -webkit-line-clamp: 1;
   }
 
   .frow .count {
