@@ -6,14 +6,14 @@
 :root {
   --f-heb: "Noto Serif Hebrew", "SBL Hebrew", "Times New Roman", serif;
   /* Shared padding scale for the root card, family list, and rows. */
-  --pad-root-card: 16px 16px 12px;
-  --pad-family: 18px 22px 14px;
-  --pad-row: 5px 8px;
-  --pad-root-card-sm: 16px 14px 14px;
-  --pad-family-sm: 16px 12px 12px;
-  --pad-row-sm: 8px 4px;
-  --gap-root-head: 16px;
-  --gap-root-title: 14px;
+  --pad-root-card: 14px 16px 12px;
+  --pad-family: 14px 16px 12px;
+  --pad-row: 4px 6px;
+  --pad-root-card-sm: 14px 14px 12px;
+  --pad-family-sm: 14px 12px 10px;
+  --pad-row-sm: 7px 4px;
+  --gap-root-head: 12px;
+  --gap-root-title: 10px;
 }
 
 body {
@@ -23,12 +23,12 @@ body {
 .page {
   width: min(100%, 1180px);
   margin: 0 auto;
-  padding: 0 40px 40px;
+  padding: 0 32px 32px;
 }
 
 /* ---------- Hero ---------- */
 .hero {
-  padding: 42px 0 26px;
+  padding: 32px 0 20px;
 }
 
 .kicker {
@@ -48,7 +48,7 @@ body {
 }
 
 .hero-lede {
-  margin: 13px 0 0;
+  margin: 10px 0 0;
   max-width: 62ch;
   color: var(--muted);
   font-size: 1rem;
@@ -61,7 +61,7 @@ body {
   align-items: center;
   gap: 12px;
   height: 54px;
-  margin: 24px 0 0;
+  margin: 18px 0 0;
   padding: 0 14px 0 16px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -257,7 +257,7 @@ body {
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 16px 0 0;
+  margin: 12px 0 0;
 }
 
 .try-label {
@@ -330,14 +330,17 @@ body {
 }
 
 .root-word {
-  font: 500 5.2rem/0.95 var(--f-heb);
+  font-family: var(--f-heb);
+  font-weight: 500;
+  font-size: clamp(3rem, 5vw, 4.4rem);
+  line-height: 0.95;
   letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
 .root-word.greek {
   font-family: var(--f-verse);
-  font-size: 3.9rem;
+  font-size: clamp(2.4rem, 4vw, 3.4rem);
   line-height: 1;
   letter-spacing: -0.01em;
 }
@@ -372,7 +375,7 @@ body {
 }
 
 .root-meta {
-  margin: 16px 0 0;
+  margin: 10px 0 0;
   color: var(--muted);
   font: 400 0.72rem var(--f-mono);
   letter-spacing: 0.05em;
@@ -392,9 +395,9 @@ body {
   align-items: center;
   justify-content: center;
   gap: 10px 12px;
-  min-height: 160px;
-  margin: 22px -8px 18px;
-  padding: 24px 18px;
+  min-height: 104px;
+  margin: 12px -4px 10px;
+  padding: 12px 8px;
   border-radius: 12px;
   background: radial-gradient(circle at 50% 48%, rgba(215, 230, 225, 0.7), rgba(215, 230, 225, 0) 68%);
 }
@@ -439,7 +442,7 @@ body {
   display: inline-flex;
   align-items: baseline;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 7px 12px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--panel);
@@ -470,7 +473,7 @@ body {
 }
 
 .word-pill.primary {
-  padding: 12px 20px;
+  padding: 10px 18px;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
@@ -515,7 +518,7 @@ body {
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   padding-top: 2px;
 }
 
@@ -523,7 +526,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 42px;
+  min-height: 38px;
   text-decoration: none;
   border-radius: 8px;
   font-size: 0.9rem;
@@ -542,7 +545,7 @@ body {
 
 /* ---------- Family list ---------- */
 .family {
-  margin-top: 24px;
+  margin-top: 16px;
   padding: var(--pad-family);
 }
 
@@ -551,7 +554,7 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding-bottom: 12px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -570,13 +573,13 @@ body {
 
 .frow {
   display: grid;
-  grid-template-columns: 52px minmax(140px, 1fr) minmax(120px, 1fr) auto;
+  grid-template-columns: 48px minmax(120px, 1fr) minmax(100px, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  min-height: 56px;
+  min-height: 46px;
   padding: var(--pad-row);
-  margin: 0 -8px;
+  margin: 0 -6px;
   border: 0;
   border-bottom: 1px solid var(--line-soft, var(--line));
   border-radius: 6px;
@@ -609,7 +612,7 @@ body {
 .frow .lemma {
   display: flex;
   align-items: baseline;
-  gap: 9px;
+  gap: 7px;
   min-width: 0;
 }
 
@@ -632,14 +635,14 @@ body {
 
 .frow .mean {
   color: var(--muted);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
 
 .frow .count {
   text-align: right;
-  font: 400 0.7rem var(--f-mono);
+  font: 400 0.68rem var(--f-mono);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -655,8 +658,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
@@ -685,17 +688,17 @@ body {
 /* ---------- Rail ---------- */
 .rail {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   position: sticky;
   top: 16px;
 }
 
 .detail {
-  padding: 16px 18px 14px;
+  padding: 14px 16px 12px;
 }
 
 .rail-kicker {
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   color: var(--muted);
   font: 500 0.6rem var(--f-mono);
   letter-spacing: 0.16em;
@@ -719,7 +722,7 @@ body {
 }
 
 .detail-gloss {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: var(--ink);
   font: 400 1rem/1.4 var(--f-verse);
   overflow-wrap: anywhere;
@@ -729,8 +732,8 @@ body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px;
-  margin: 14px 0 0;
-  padding-top: 12px;
+  margin: 10px 0 0;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
@@ -753,7 +756,7 @@ body {
 
 .detail .btn {
   display: flex;
-  margin-top: 14px;
+  margin-top: 10px;
   width: 100%;
   justify-content: center;
   text-decoration: none;
@@ -761,7 +764,7 @@ body {
 }
 
 .note-card {
-  padding: 16px 18px;
+  padding: 14px 16px;
   border: 1px dashed var(--line);
   border-radius: 14px;
 }
@@ -800,8 +803,8 @@ body {
 
 /* ---------- Footer ---------- */
 .rt-foot {
-  margin-top: 28px;
-  padding-top: 14px;
+  margin-top: 20px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.72rem;
@@ -822,15 +825,20 @@ body {
     position: static;
     grid-template-columns: 1fr 1fr;
   }
+
+  .constellation::before,
+  .constellation::after {
+    display: none;
+  }
 }
 
 @media (max-width: 760px) {
   .page {
-    padding: 0 18px 28px;
+    padding: 0 16px 24px;
   }
 
   .hero {
-    padding: 28px 0 18px;
+    padding: 24px 0 16px;
   }
 
   .hero-lede {
@@ -839,7 +847,7 @@ body {
 
   .search {
     height: 50px;
-    margin-top: 18px;
+    margin-top: 16px;
     gap: 8px;
     padding-inline: 10px;
   }
@@ -859,7 +867,7 @@ body {
 
   .root-head {
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
 
   .badge {
@@ -871,14 +879,6 @@ body {
     align-items: center;
   }
 
-  .root-word {
-    font-size: 4rem;
-  }
-
-  .root-word.greek {
-    font-size: 3rem;
-  }
-
   .root-meta {
     font-size: 0.66rem;
     line-height: 1.6;
@@ -886,8 +886,8 @@ body {
 
   .constellation {
     min-height: 0;
-    margin: 16px -6px 14px;
-    padding: 18px 6px;
+    margin: 10px -4px 8px;
+    padding: 10px 4px;
   }
 
   .constellation::before,
@@ -896,11 +896,11 @@ body {
   }
 
   .word-pill.primary {
-    padding: 10px 16px;
+    padding: 9px 14px;
   }
 
   .word-pill.primary .he {
-    font-size: 1.8rem;
+    font-size: 1.6rem;
   }
 
   .actions .btn {
@@ -916,7 +916,7 @@ body {
     grid-template-areas:
       "lemma count"
       "mean mean";
-    gap: 2px 10px;
+    gap: 2px 8px;
     padding: var(--pad-row-sm);
     margin: 0 -4px;
   }
