@@ -111,6 +111,115 @@
   var results = $('results');
   var clearBtn = $('clearQuery');
 
+  /* ---------- Optional verse tools (loaded only when requested) ---------- */
+  var bibleDataPromise = null;
+  var bsbPromise = null;
+  var bsbText = null;
+  var rootBible = 'kjv';
+  var rootVerse = null;
+  var selectedWordVerse = null;
+  var occurrenceCache = new Map();
+  var verseStrongCache = new Map();
+  var searchSequence = 0;
+
+  function loadBibleData() {
+    if (window.G && window.SW) return Promise.resolve();
+    if (bibleDataPromise) return bibleDataPromise;
+    bibleDataPromise = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'js/data.js';
+      script.async = true;
+      script.onload = function () {
+        if (window.G && window.SW) resolve();
+        else { bibleDataPromise = null; reject(new Error('Bible data is incomplete')); }
+      };
+      script.onerror = function () { bibleDataPromise = null; reject(new Error('Bible data could not be loaded')); };
+      document.head.appendChild(script);
+    });
+    return bibleDataPromise;
+  }
+
+  function loadBsb() {
+    if (bsbText) return Promise.resolve(bsbText);
+    if (bsbPromise) return bsbPromise;
+    bsbPromise = new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = 'js/bsb-data.js';
+      script.async = true;
+      script.onload = function () {
+        var data = window.BSB;
+        if (!data || !Array.isArray(data.text) || data.text.length !== window.G.text.length) {
+          bsbPromise = null;
+          reject(new Error('The BSB text is incomplete'));
+          return;
+        }
+        bsbText = data.text;
+        resolve(bsbText);
+      };
+      script.onerror = function () { bsbPromise = null; reject(new Error('The BSB text could not be loaded')); };
+      document.head.appendChild(script);
+    });
+    return bsbPromise;
+  }
+
+  function rootRefParse(query) {
+    var books = window.G && window.G.books;
+    var chapters = window.G && window.G.chap;
+    if (!books || !chapters) return null;
+    var m = /^\s*(?:(1|2|3)\s*|(iii|ii|i)\s+)?([a-z]+(?:\s+of\s+[a-z]+)?)\.?\s*(?:(\d+)(?:\s*[:.]\s*(\d+)(?:\s*[-–]\s*(\d+))?)?)?\s*$/i.exec(query);
+    if (!m) {
+      if (/\b\d+\s*[:.]\s*\d+\s*[-–]\s*\d+\s*[:.]\s*\d+\s*$/.test(query)) return { error: 'Verse ranges must stay within one chapter. Choose the start and end verses from the same chapter.' };
+      return null;
+    }
+    var roman = { i: '1', ii: '2', iii: '3' };
+    var prefix = m[1] || m[2];
+    var key = (prefix ? (roman[prefix.toLowerCase()] || prefix) : '') + norm(m[3]);
+    var aliases = {
+      jn: 'John', mt: 'Matthew', mk: 'Mark', lk: 'Luke', ps: 'Psalms', psalm: 'Psalms', pss: 'Psalms',
+      phm: 'Philemon', php: 'Philippians', jas: 'James', jm: 'James', sos: 'Song of Solomon', song: 'Song of Solomon',
+      songofsongs: 'Song of Solomon', rev: 'Revelation', dt: 'Deuteronomy', jdg: 'Judges', jud: 'Jude', gen: 'Genesis',
+      ex: 'Exodus', num: 'Numbers', josh: 'Joshua', prov: 'Proverbs', pr: 'Proverbs', eccl: 'Ecclesiastes', isa: 'Isaiah',
+      heb: 'Hebrews', rom: 'Romans', gal: 'Galatians', eph: 'Ephesians', col: 'Colossians', tit: 'Titus', mal: 'Malachi',
+      zech: 'Zechariah', '1co': '1 Corinthians', '2co': '2 Corinthians', '1th': '1 Thessalonians', '2th': '2 Thessalonians',
+      '1ti': '1 Timothy', '2ti': '2 Timothy', '1pe': '1 Peter', '2pe': '2 Peter', '1jn': '1 John', '2jn': '2 John', '3jn': '3 John'
+    };
+    var normalizedBooks = books.map(norm);
+    var book = normalizedBooks.indexOf(key);
+    if (book < 0 && aliases[key]) book = books.indexOf(aliases[key]);
+    var hasChapter = m[4] != null;
+    if (book < 0 && hasChapter && key.length >= 2) book = normalizedBooks.findIndex(function (name) { return name.indexOf(key) === 0; });
+    if (book < 0) return null;
+    var chapter = hasChapter ? +m[4] : 1;
+    var ci = chapters.findIndex(function (ch) { return ch[0] === book && ch[1] === chapter; });
+    if (ci < 0) return { error: books[book] + ' has no chapter ' + chapter + '.' };
+    var start = 0;
+    for (var i = 0; i < ci; i++) start += chapters[i][2];
+    var from = m[5] ? +m[5] : 1;
+    if (from < 1 || from > chapters[ci][2]) return { error: books[book] + ' ' + chapter + ' has no verse ' + from + '.' };
+    var chapterOnly = !m[5];
+    var to = chapterOnly ? chapters[ci][2] : (m[6] ? +m[6] : from);
+    if (m[6] && to < from) return { error: 'The end verse must come after the start verse.' };
+    if (to > chapters[ci][2]) return { error: books[book] + ' ' + chapter + ' has no verse ' + to + '.' };
+    var label = books[book] + ' ' + chapter + (chapterOnly ? '' : ':' + from + (to > from ? '–' + to : ''));
+    return { book: book, chapter: chapter, chapterIndex: ci, start: start + from - 1, from: from, to: to, count: to - from + 1, label: label, chapterOnly: chapterOnly, hasChapter: hasChapter };
+  }
+
+  function looksLikeReference(query) {
+    var q = query.trim();
+    if (!q || /^[HG]\s*\d+$/i.test(q) || /^\d+$/.test(q)) return false;
+    return /\b\d+(?:\s*[:.]\s*\d+|\s*[-–]\s*\d+)?\s*$/.test(q) || /^(?:[1-3]\s*)?(?:jude|philemon|obadiah|2\s+john|3\s+john)$/i.test(q);
+  }
+
+  function rootRefOf(index) {
+    var G = window.G;
+    var ci = 0, start = 0;
+    while (ci < G.chap.length - 1 && start + G.chap[ci][2] <= index) start += G.chap[ci++][2];
+    var ch = G.chap[ci], verse = index - start + 1;
+    return G.books[ch[0]] + ' ' + ch[1] + ':' + verse;
+  }
+
+  function verseText() { return rootBible === 'bsb' && bsbText ? bsbText : window.G.text; }
+
   function isName(w) { return w && w[3] === 'Proper name'; }
 
   function topId(f) {
@@ -398,15 +507,18 @@
     return out.slice(0, MAX_RESULTS);
   }
 
-  function renderResults(hits, query) {
-    if (!hits.length) {
-      results.hidden = false;
-      results.innerHTML = '<p class="results-empty">No root or word family matches “' + esc(query) + '”. Try a Strong\u2019s number, a transliteration, or an English word.</p>';
-      return;
+  function renderResults(hits, query, refState) {
+    var html = '';
+    if (refState && refState.loading) {
+      html += '<p class="results-reference-error">Checking Bible reference…</p>';
+    } else if (refState && refState.ref) {
+      html += '<button class="result-reference" type="button" data-reference="1"><b>' + esc(refState.ref.label) + '</b><span>Show verse and choose a word →</span></button>';
+    } else if (refState && refState.error) {
+      html += '<p class="results-reference-error">' + esc(refState.error) + '</p>';
     }
-    results.hidden = false;
-    results.innerHTML = '<p class="results-head">' + hits.length + (hits.length === 1 ? ' match' : ' matches') + '</p>' +
-      hits.map(function (hit) {
+    if (hits.length) {
+      html += '<p class="results-head">' + hits.length + (hits.length === 1 ? ' family match' : ' family matches') + '</p>' +
+        hits.map(function (hit) {
         var f = hit.f;
         var rtl = f.kind === 'h';
         var display = rtl ? f.root : (W(f.root) ? W(f.root)[0] : f.root);
@@ -414,13 +526,23 @@
           '<span class="result-root' + (rtl ? '' : ' greek') + '" lang="' + (rtl ? 'he' : 'el') + '" dir="' + (rtl ? 'rtl' : 'ltr') + '">' + esc(display) + '</span>' +
           '<span class="result-main"><b>' + esc(f.translit) + '</b><span>' + esc(f.gloss) + '</span></span>' +
           '<span class="result-n">' + familyIds(f).length + ' words</span></button>';
-      }).join('');
+        }).join('');
+    } else if (!refState || !refState.ref) {
+      html += '<p class="results-empty">No root or word family matches “' + esc(query) + '”. Try a Strong\u2019s number, a transliteration, or an English word.</p>';
+    }
+    results.hidden = false;
+    results.innerHTML = html;
   }
 
   var byKey = new Map();
   families.forEach(function (f) { byKey.set(f.kind + f.root, f); });
 
   results.addEventListener('click', function (e) {
+    var refButton = e.target.closest('.result-reference');
+    if (refButton && rootRefSearch && rootRefSearch.ref) {
+      showRootVerse(rootRefSearch.ref);
+      return;
+    }
     var b = e.target.closest('.result');
     if (!b) return;
     var f = byKey.get(b.dataset.key);
@@ -435,20 +557,48 @@
     }
   });
 
+  var rootRefSearch = null;
+  var activeReferencePromise = Promise.resolve();
+
   function runSearch() {
     var query = input.value.trim();
+    var seq = ++searchSequence;
+    rootRefSearch = null;
     clearBtn.hidden = !query;
     if (!query) {
       results.hidden = true;
       results.innerHTML = '';
       return;
     }
-    renderResults(findFamilies(query), query);
+    var hits = findFamilies(query);
+    if (!looksLikeReference(query)) {
+      renderResults(hits, query, null);
+      return;
+    }
+    renderResults(hits, query, { loading: true });
+    activeReferencePromise = loadBibleData().then(function () {
+      var ref = rootRefParse(query);
+      if (seq !== searchSequence || input.value.trim() !== query) return;
+      rootRefSearch = ref && !ref.error ? { ref: ref } : { error: ref ? ref.error : 'That reference format is not recognized. Try a book, chapter, and verse such as John 3:16.' };
+      renderResults(hits, query, rootRefSearch);
+    }).catch(function () {
+      if (seq !== searchSequence || input.value.trim() !== query) return;
+      rootRefSearch = { error: 'Bible text could not be loaded. Please check your connection and try again.' };
+      renderResults(hits, query, rootRefSearch);
+    });
   }
 
   input.addEventListener('input', runSearch);
-  $('searchForm').addEventListener('submit', function (e) {
+  $('searchForm').addEventListener('submit', async function (e) {
     e.preventDefault();
+    var query = input.value.trim();
+    if (looksLikeReference(query)) {
+      await activeReferencePromise;
+      if (input.value.trim() === query && rootRefSearch && rootRefSearch.ref) {
+        showRootVerse(rootRefSearch.ref);
+        return;
+      }
+    }
     var b = results.querySelector('.result');
     if (b) b.click();
   });
@@ -461,8 +611,294 @@
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       input.value = '';
+      rootRefSearch = null;
       clearBtn.hidden = true;
       results.hidden = true;
+    }
+  });
+
+  function rootStem(value) {
+    var word = String(value || '').toLowerCase().replace(/[^a-z]/g, '');
+    var suffixes = ['ness', 'ing', 'eth', 'est', 'ed', 'es', 'en', 'ful', 's'];
+    for (var i = 0; i < suffixes.length; i++) {
+      var suffix = suffixes[i];
+      if (word.length > suffix.length + 2 && word.slice(-suffix.length) === suffix) { word = word.slice(0, -suffix.length); break; }
+    }
+    return word.length > 3 && word.slice(-1) === 'e' ? word.slice(0, -1) : word;
+  }
+
+  function strongsForVerse(v) {
+    if (verseStrongCache.has(v)) return verseStrongCache.get(v);
+    var found = [];
+    var occs = window.SW.o;
+    Object.keys(occs).forEach(function (id) {
+      var a = occurrenceCache.get(id);
+      if (!a) {
+        a = [];
+        var n = 0;
+        occs[id].forEach(function (delta) { n += delta; a.push(n); });
+        occurrenceCache.set(id, a);
+      }
+      var lo = 0, hi = a.length - 1;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1;
+        if (a[mid] === v) { found.push(id); break; }
+        if (a[mid] < v) lo = mid + 1; else hi = mid - 1;
+      }
+    });
+    verseStrongCache.set(v, found);
+    return found;
+  }
+
+  function renderRootWordPicker(v, word) {
+    var panel = $('rootWords'), list = $('rootWlist');
+    selectedWordVerse = v;
+    panel.hidden = false;
+    $('rootWordsHead').textContent = 'Original word behind “' + word + '” in ' + rootRefOf(v);
+    var stem = rootStem(word);
+    var candidates = strongsForVerse(v).filter(function (id) {
+      if (!W(id)) return false;
+      var d = window.SW.d[id];
+      var tokens = d && d[3] ? d[3].toLowerCase().match(/[a-z]{3,}/g) || [] : [];
+      return tokens.some(function (token) { return rootStem(token) === stem; });
+    });
+    if (!candidates.length) {
+      list.innerHTML = '<p class="results-empty">No original-language entry matched this word in the verse. Try another word, or switch to KJV if you are viewing BSB.</p>';
+      return;
+    }
+    list.innerHTML = candidates.map(function (id) {
+      var d = window.SW.d[id];
+      return '<button class="wchip" type="button" data-id="' + esc(id) + '">' +
+        '<span class="wl" dir="auto">' + esc(d[0]) + '</span>' +
+        '<span class="wx">' + esc(d[1]) + ' · ' + esc(id) + ' · ' + (W(id) ? W(id)[4] : 0) + ' verses</span>' +
+        '<span class="wg">' + esc(d[2]) + '</span></button>';
+    }).join('');
+  }
+
+  function showRootVerse(ref) {
+    rootVerse = ref;
+    selectedWordVerse = null;
+    results.hidden = true;
+    $('rootVersePanel').hidden = false;
+    $('rootVpRef').textContent = ref.label;
+    $('rootWords').hidden = true;
+    $('rootVerseNote').textContent = rootBible === 'bsb'
+      ? 'Berean Standard Bible preview. Root words are available in KJV.'
+      : 'Choose a word in the verse to find its Hebrew or Greek entry.';
+    renderRootVerseText();
+    $('rootVersePanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function renderRootVerseText() {
+    if (!rootVerse) return;
+    var box = $('rootVpText');
+    var texts = verseText();
+    var html = '';
+    for (var i = 0; i < rootVerse.count; i++) {
+      var v = rootVerse.start + i;
+      var text = texts[v];
+      if (rootVerse.count > 1) html += '<span class="vpv">' + (rootVerse.from + i) + '</span>';
+      if (!text) { html += '<span class="omitted">Not included in the Berean Standard Bible.</span> '; continue; }
+      if (rootBible === 'bsb') { html += esc(text) + ' '; continue; }
+      text.split(/(\s+)/).forEach(function (part) {
+        if (!part || /^\s+$/.test(part)) { html += part; return; }
+        if (!/[a-z]/i.test(part)) { html += esc(part); return; }
+        html += '<button class="vpword" type="button" data-v="' + v + '" data-rootword="' + esc(part) + '" title="Find the original-language word">' + esc(part) + '</button>';
+      });
+      html += ' ';
+    }
+    box.innerHTML = html;
+    var hint = $('rootVpHint');
+    hint.hidden = rootBible !== 'bsb';
+    if (rootBible === 'bsb') $('rootVpHintText').textContent = 'Root words are available in the King James Version.';
+    syncRootVersionButtons();
+  }
+
+  function syncRootVersionButtons() {
+    document.querySelectorAll('#rootVersePanel .bb-ver, #bibleBrowser .bb-ver').forEach(function (button) {
+      button.setAttribute('aria-pressed', button.dataset.version === rootBible ? 'true' : 'false');
+    });
+  }
+
+  async function setRootBible(version) {
+    if (version === 'bsb' && !bsbText) {
+      $('rootVerseNote').textContent = 'Loading the Berean Standard Bible…';
+      try { await loadBsb(); }
+      catch (e) {
+        $('rootVerseNote').textContent = 'The Berean Standard Bible could not be loaded. Check your connection and try again.';
+        return;
+      }
+    }
+    rootBible = version === 'bsb' ? 'bsb' : 'kjv';
+    syncRootVersionButtons();
+    renderRootVerseText();
+    if (rootVerse) $('rootVerseNote').textContent = rootBible === 'bsb'
+      ? 'Berean Standard Bible preview. Root words are available in KJV.'
+      : 'Choose a word in the verse to find its Hebrew or Greek entry.';
+    if (!$('bibleBrowser').hidden) renderRootChapter();
+  }
+
+  $('rootVpText').addEventListener('click', function (e) {
+    var button = e.target.closest('.vpword');
+    if (!button || rootBible !== 'kjv') return;
+    renderRootWordPicker(+button.dataset.v, button.dataset.rootword);
+  });
+  $('rootWlist').addEventListener('click', function (e) {
+    var button = e.target.closest('.wchip[data-id]');
+    if (!button) return;
+    var id = button.dataset.id;
+    fromVerse = Number.isInteger(selectedWordVerse) ? selectedWordVerse : (rootVerse ? rootVerse.start : fromVerse);
+    if (current && current.ids.indexOf(id) >= 0) {
+      select(id);
+    } else if (PARENT.has(id)) {
+      renderAll(PARENT.get(id));
+      select(id);
+    } else {
+      showOrphan(id);
+    }
+    $('rootCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('rootVpClose').addEventListener('click', function () { $('rootVersePanel').hidden = true; });
+  $('rootVpSwitchKjv').addEventListener('click', function () { setRootBible('kjv'); });
+  $('rootVersePanel').addEventListener('click', function (e) {
+    var ver = e.target.closest('.bb-ver');
+    if (ver) setRootBible(ver.dataset.version);
+  });
+
+  /* ---------- Inline Bible browser ---------- */
+  var bibleBrowser = $('bibleBrowser');
+  var browseBibleButton = $('browseBible');
+  var refBook = $('refBook'), refChapter = $('refChapter'), refFrom = $('refFrom'), refTo = $('refTo');
+  var browserRangeAnchor = 1;
+
+  function setOptions(select, values, selectedValue, labels) {
+    select.replaceChildren.apply(select, values.map(function (value, index) {
+      var option = document.createElement('option');
+      option.value = String(value);
+      option.textContent = labels ? labels[index] : String(value);
+      return option;
+    }));
+    select.value = String(selectedValue);
+  }
+
+  function browserChapterIndex() {
+    var book = +refBook.value, chapter = +refChapter.value;
+    return window.G.chap.findIndex(function (ch) { return ch[0] === book && ch[1] === chapter; });
+  }
+
+  function refreshRootBrowserSummary() {
+    var book = +refBook.value, chapter = +refChapter.value, from = +refFrom.value, to = +refTo.value;
+    $('referenceSummary').textContent = window.G.books[book] + ' ' + chapter + ':' + from + (to > from ? '–' + to : '') + ' · ' + (to - from + 1) + ((to - from) === 0 ? ' verse' : ' verses');
+  }
+
+  function renderRootChapter() {
+    if (!window.G || !refBook.options.length) return;
+    var ci = browserChapterIndex();
+    if (ci < 0) return;
+    var ch = window.G.chap[ci], start = 0;
+    for (var i = 0; i < ci; i++) start += window.G.chap[i][2];
+    var from = +refFrom.value, to = +refTo.value, texts = verseText(), html = '';
+    for (var v = 1; v <= ch[2]; v++) {
+      var text = texts[start + v - 1];
+      var selectedRange = v >= from && v <= to;
+      html += '<button class="bb-verse' + (selectedRange ? ' is-range' : '') + '" type="button" data-v="' + v + '" aria-pressed="' + selectedRange + '">' +
+        '<span class="bb-vnum">' + v + '</span><span class="bb-vtext">' + (text ? esc(text) : '<span class="omitted">Not included in the Berean Standard Bible.</span>') + '</span></button>';
+    }
+    $('bibleVerses').innerHTML = html;
+    refreshRootBrowserSummary();
+  }
+
+  function refreshRootBrowserRange(from, to) {
+    var ci = browserChapterIndex();
+    if (ci < 0) return;
+    var count = window.G.chap[ci][2];
+    from = Math.max(1, Math.min(count, from || 1));
+    to = Math.max(from, Math.min(count, to || from));
+    var values = Array.from({ length: count }, function (_, i) { return i + 1; });
+    setOptions(refFrom, values, from);
+    setOptions(refTo, values.slice(from - 1), to);
+    browserRangeAnchor = from;
+    renderRootChapter();
+  }
+
+  function refreshRootBrowserChapter(book, chapter) {
+    var chapters = window.G.chap.filter(function (ch) { return ch[0] === book; }).map(function (ch) { return ch[1]; });
+    setOptions(refChapter, chapters, chapters.indexOf(chapter) >= 0 ? chapter : chapters[0]);
+    refreshRootBrowserRange(1, 1);
+  }
+
+  async function openRootBrowser() {
+    if (!bibleBrowser.hidden) {
+      bibleBrowser.hidden = true;
+      browseBibleButton.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    browseBibleButton.disabled = true;
+    browseBibleButton.textContent = 'Loading…';
+    try { await loadBibleData(); }
+    catch (e) {
+      $('rootVerseNote').textContent = 'Bible text could not be loaded. Check your connection and try again.';
+      browseBibleButton.disabled = false;
+      browseBibleButton.textContent = 'Browse Bible';
+      return;
+    }
+    var firstOpen = !refBook.options.length;
+    if (firstOpen) {
+      var books = window.G.books.map(function (_, i) { return i; });
+      setOptions(refBook, books, 0, window.G.books);
+    }
+    if (firstOpen) {
+      var initialBook = rootVerse ? rootVerse.book : 0;
+      var initialChapter = rootVerse ? rootVerse.chapter : 1;
+      var initialVerse = rootVerse ? rootVerse.from : 1;
+      refBook.value = String(initialBook);
+      refreshRootBrowserChapter(initialBook, initialChapter);
+      refreshRootBrowserRange(initialVerse, rootVerse ? rootVerse.to : initialVerse);
+    } else {
+      renderRootChapter();
+    }
+    bibleBrowser.hidden = false;
+    browseBibleButton.setAttribute('aria-expanded', 'true');
+    browseBibleButton.disabled = false;
+    browseBibleButton.textContent = 'Browse Bible';
+    syncRootVersionButtons();
+    bibleBrowser.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+
+  function useRootBrowserSelection() {
+    var ci = browserChapterIndex();
+    if (ci < 0) return;
+    var start = 0;
+    for (var i = 0; i < ci; i++) start += window.G.chap[i][2];
+    var from = +refFrom.value, to = +refTo.value;
+    var ref = { book: +refBook.value, chapter: +refChapter.value, chapterIndex: ci, start: start + from - 1, from: from, to: to, count: to - from + 1, label: window.G.books[+refBook.value] + ' ' + refChapter.value + ':' + from + (to > from ? '–' + to : ''), hasChapter: true };
+    bibleBrowser.hidden = true;
+    browseBibleButton.setAttribute('aria-expanded', 'false');
+    showRootVerse(ref);
+  }
+
+  browseBibleButton.addEventListener('click', openRootBrowser);
+  $('closeReference').addEventListener('click', function () { bibleBrowser.hidden = true; browseBibleButton.setAttribute('aria-expanded', 'false'); });
+  $('cancelReference').addEventListener('click', function () { bibleBrowser.hidden = true; browseBibleButton.setAttribute('aria-expanded', 'false'); });
+  $('useReference').addEventListener('click', useRootBrowserSelection);
+  bibleBrowser.addEventListener('click', function (e) {
+    var ver = e.target.closest('.bb-ver');
+    if (ver) setRootBible(ver.dataset.version);
+    var verse = e.target.closest('.bb-verse');
+    if (verse) {
+      var v = +verse.dataset.v;
+      refreshRootBrowserRange(e.shiftKey ? Math.min(browserRangeAnchor, v) : v, e.shiftKey ? Math.max(browserRangeAnchor, v) : v);
+    }
+  });
+  refBook.addEventListener('change', function () { refreshRootBrowserChapter(+refBook.value, 1); });
+  refChapter.addEventListener('change', function () { refreshRootBrowserRange(1, 1); });
+  refFrom.addEventListener('change', function () { refreshRootBrowserRange(+refFrom.value, +refTo.value); });
+  refTo.addEventListener('change', refreshRootBrowserSummary);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !bibleBrowser.hidden) {
+      bibleBrowser.hidden = true;
+      browseBibleButton.setAttribute('aria-expanded', 'false');
+      browseBibleButton.focus();
     }
   });
 

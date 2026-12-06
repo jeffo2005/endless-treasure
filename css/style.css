@@ -180,6 +180,72 @@ h1 {
   max-width: 46ch;
 }
 
+/* Compact, inline help placed directly beneath each page's introductory blurb. */
+.seed-guide {
+  max-width: 860px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+}
+
+.seed-guide summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.seed-guide summary::-webkit-details-marker { display: none; }
+.seed-guide summary::before {
+  content: "+";
+  color: var(--accent);
+  font: 500 1rem var(--f-mono);
+}
+.seed-guide[open] summary::before { content: "−"; }
+.seed-guide summary > span:first-of-type { font-weight: 500; }
+.sg-hint { color: var(--muted); font-size: 0.8rem; }
+
+.seed-guide-body {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 22px;
+  padding: 2px 14px 14px 36px;
+  border-top: 1px solid var(--line);
+}
+
+.seed-guide-body section { min-width: 0; }
+.seed-guide-body h3 {
+  margin: 12px 0 4px;
+  color: var(--accent);
+  font: 500 0.7rem var(--f-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.seed-guide-body p,
+.seed-guide-body ul {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+.seed-guide-body code {
+  color: var(--ink);
+  font: 400 0.9em var(--f-mono);
+}
+.seed-guide-body a { color: var(--accent); }
+.sg-no { padding-left: 1.15em; }
+.sg-foot { grid-column: 1 / -1; }
+
+@media (max-width: 600px) {
+  .seed-guide-body { grid-template-columns: 1fr; gap: 4px; padding-left: 18px; }
+  .sg-foot { grid-column: auto; }
+}
+
 .app {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -339,6 +405,12 @@ input[type="text"]::placeholder {
   align-items: center;
   gap: 8px;
   flex: none;
+}
+
+.vp-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .bb-version {

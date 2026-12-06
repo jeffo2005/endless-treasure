@@ -41,7 +41,44 @@
       </nav>
     </header>
 
-    <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud. Combine seeds with <b>+</b> or <b>;</b> to stay on a shared theme.</p>
+    <div class="intro">
+      <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud. Combine seeds with <b>+</b> or <b>;</b> to stay on a shared theme.</p>
+
+      <details class="seed-guide" id="seedGuide">
+        <summary>
+          <span>Seed guide</span>
+          <span class="sg-hint">What works, what doesn’t</span>
+        </summary>
+        <div class="seed-guide-body">
+          <section>
+            <h3>Verse references</h3>
+            <p><code>John 3:16</code> · <code>Romans 8:28-30</code> · <code>Psalm 23</code> · <code>1 Cor 13</code> · <code>Jude</code></p>
+            <p>A book alone starts at chapter 1; a chapter reference such as <code>Psalm 23</code> uses that chapter. Ranges stay inside one chapter. Common abbreviations work (<code>Jn</code>, <code>Ps</code>, <code>1 Cor</code>). Invalid chapters or verses get a message.</p>
+          </section>
+          <section>
+            <h3>Topics</h3>
+            <p><code>forgiveness</code> · <code>living water</code> · <code>love</code></p>
+            <p>Topic matching uses King James wording and simple stemming. Several words are treated as a cluster, not an exact phrase. BSB wording may differ.</p>
+          </section>
+          <section>
+            <h3>Compound seeds</h3>
+            <p><code>love + mercy</code> · <code>Exodus 34:6-7 + 1 John 4:16</code> · <code>forgiveness; grace</code></p>
+            <p>Join parts with <code>+</code> or <code>;</code>. Each part gets equal weight, and the walk stays inside the combined theme. You can mix references and topics. If one part matches nothing, the whole seed stops with a message.</p>
+          </section>
+          <section>
+            <h3>Not journey seeds</h3>
+            <ul class="sg-no">
+              <li>Strong’s numbers like <code>H8104</code> or <code>G25</code> — use <a href="roots.html">Find the Root</a>.</li>
+              <li>Hebrew or Greek script — use Find the Root.</li>
+              <li><code>&amp;</code>, commas, <code>and</code>, and <code>or</code> do not create a compound.</li>
+              <li>Cross-chapter ranges such as <code>John 3:16-4:2</code>.</li>
+              <li>Misspelled, unknown, or non-canonical book names.</li>
+            </ul>
+          </section>
+          <p class="sg-foot">When something isn’t recognized, the app shows an inline note and suggestions when it has them. Empty parts around <code>+</code> are ignored.</p>
+        </div>
+      </details>
+    </div>
 
     <main class="app">
       <section class="left">

@@ -43,20 +43,103 @@
     <section class="hero">
       <p class="kicker">Word roots</p>
       <h2>Find the Root</h2>
-      <p class="hero-lede">Explore every word that grows from the same Hebrew root, or a Greek word family, then carry that word back into the endless journey.</p>
+      <p class="hero-lede">Explore every word that grows from the same Hebrew root, or a Greek word family. Search by root, word, Strong’s number, or verse reference, then carry that word back into the endless journey.</p>
+
+      <details class="seed-guide" id="seedGuide">
+        <summary>
+          <span>Seed guide</span>
+          <span class="sg-hint">What works, what doesn’t</span>
+        </summary>
+        <div class="seed-guide-body">
+          <section>
+            <h3>Roots and words</h3>
+            <p><code>שמר</code> · <code>shamar</code> · <code>keep</code> · <code>H8104</code> · <code>8104</code> · <code>agape</code> · <code>G25</code></p>
+            <p>The autocomplete matches word families. A multi-word query requires every term to appear. A bare number is read as a Strong’s number and can match Hebrew or Greek.</p>
+          </section>
+          <section>
+            <h3>Verse references</h3>
+            <p><code>John 3:16</code> · <code>Psalm 23</code> · <code>Romans 8:28-30</code></p>
+            <p>A reference appears as its own result above the family matches. Choose it to see the verse, then click any word to find its root. Ranges stay inside one chapter.</p>
+          </section>
+          <section>
+            <h3>Browse the Bible</h3>
+            <p>Open the browser, choose a book, chapter, and verse range, then switch between KJV and BSB. Choose a word from the text to study its family. Root words are tagged in the KJV; the BSB shows plain text.</p>
+          </section>
+          <section>
+            <h3>Not recognized</h3>
+            <ul class="sg-no">
+              <li>Phrases that don’t occur in any root or family.</li>
+              <li>Unknown Strong’s numbers or misspelled transliterations.</li>
+              <li>Non-canonical references or unsupported ranges.</li>
+            </ul>
+          </section>
+          <p class="sg-foot">When a search isn’t recognized, the page says so instead of opening an unrelated family. The verse path loads the Bible text on first use.</p>
+        </div>
+      </details>
 
       <form class="search" id="searchForm" role="search" autocomplete="off">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
           <circle cx="11" cy="11" r="7"></circle>
           <path d="M20 20l-3.5-3.5"></path>
         </svg>
-        <label class="sr" for="rootQuery">Search roots and word families</label>
-        <input id="rootQuery" type="search" placeholder="shamar, keep, H8104, שמר…" spellcheck="false" autocomplete="off">
+        <label class="sr" for="rootQuery">Search roots, word families, or a verse reference</label>
+        <input id="rootQuery" type="search" placeholder="shamar, keep, H8104, John 3:16…" spellcheck="false" autocomplete="off">
         <span class="search-hint" aria-hidden="true">Search</span>
+        <button class="btn browse-btn" id="browseBible" type="button" aria-expanded="false" aria-controls="bibleBrowser">Browse Bible</button>
         <button class="search-clear" id="clearQuery" type="button" aria-label="Clear search" hidden>×</button>
       </form>
 
       <div class="results" id="results" hidden></div>
+
+      <!-- Verse picker: shows a reference, then lets the visitor choose a word. -->
+      <section class="verse-preview root-verse" id="rootVersePanel" hidden aria-labelledby="rootVpRef">
+        <div class="vp-head">
+          <span class="ref" id="rootVpRef"></span>
+          <div class="vp-head-actions">
+            <div class="bb-version" role="group" aria-label="Bible version">
+              <button class="bb-ver" type="button" data-version="kjv" aria-pressed="true">KJV</button>
+              <button class="bb-ver" type="button" data-version="bsb" aria-pressed="false">BSB</button>
+            </div>
+            <button class="btn reference-close" id="rootVpClose" type="button" aria-label="Close verse">×</button>
+          </div>
+        </div>
+        <blockquote class="verse vp-text" id="rootVpText"></blockquote>
+        <p class="vp-hint" id="rootVpHint" hidden><span id="rootVpHintText">Root words are available in the King James Version.</span> <button class="vp-switch" id="rootVpSwitchKjv" type="button">Switch to KJV</button></p>
+        <div class="words" id="rootWords" hidden>
+          <h2 id="rootWordsHead">Choose the original word</h2>
+          <div class="wlist" id="rootWlist"></div>
+        </div>
+      </section>
+      <p class="note" id="rootVerseNote" aria-live="polite"></p>
+
+      <!-- Inline Bible browser: same pattern as the journey page. -->
+      <section class="bible-browser" id="bibleBrowser" hidden aria-labelledby="bibleBrowserTitle">
+        <div class="bb-head">
+          <div>
+            <h2 id="bibleBrowserTitle">Browse the Bible</h2>
+            <p>Choose a book, chapter, and verse range. Then pick a word from the text.</p>
+          </div>
+          <div class="bb-head-actions">
+            <div class="bb-version" role="group" aria-label="Bible version">
+              <button class="bb-ver" type="button" data-version="kjv" aria-pressed="true">KJV</button>
+              <button class="bb-ver" type="button" data-version="bsb" aria-pressed="false">BSB</button>
+            </div>
+            <button class="btn reference-close" id="closeReference" type="button" aria-label="Close Bible browser">×</button>
+          </div>
+        </div>
+        <div class="reference-grid">
+          <label>Book<select id="refBook" autocomplete="off"></select></label>
+          <label>Chapter<select id="refChapter" autocomplete="off"></select></label>
+          <label>From verse<select id="refFrom" autocomplete="off"></select></label>
+          <label>Through verse<select id="refTo" autocomplete="off"></select></label>
+        </div>
+        <p class="reference-summary" id="referenceSummary" aria-live="polite"></p>
+        <div class="bb-verses" id="bibleVerses" aria-label="Chapter verses"></div>
+        <div class="reference-actions">
+          <button class="btn" id="cancelReference" type="button">Close</button>
+          <button class="btn primary" id="useReference" type="button">Show words in this passage</button>
+        </div>
+      </section>
 
       <div class="try" id="tryChips" aria-label="Example roots"></div>
     </section>

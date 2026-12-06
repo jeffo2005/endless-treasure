@@ -119,9 +119,12 @@
     const ch = hasCh ? +m[4] : 1;
     const k = chapIdx.get(b + ':' + ch);
     if (k == null) return { error: BOOKS[b] + ' has no chapter ' + ch + '.' };
-    const v = m[5] ? Math.min(+m[5], CH[k][2]) : 1;
+    const v = m[5] ? +m[5] : 1;
+    if (v < 1 || v > CH[k][2]) return { error: BOOKS[b] + ' ' + ch + ' has no verse ' + v + '.' };
+    if (m[6] && +m[6] < v) return { error: 'The end verse must come after the start verse.' };
+    if (m[6] && +m[6] > CH[k][2]) return { error: BOOKS[b] + ' ' + ch + ' has no verse ' + m[6] + '.' };
     const i = chapStart[k] + v - 1;
-    const n = m[6] ? Math.max(1, Math.min(CH[k][2] - v + 1, +m[6] - v + 1)) : 1;
+    const n = m[6] ? +m[6] - v + 1 : 1;
     return { i, n: spanOf(i, n), label: refOf(i, n), chapterOnly: !m[5] };
   }
 
@@ -392,6 +395,23 @@
     return q.split(/[+;\n]+/).map(s => s.trim()).filter(Boolean);
   }
 
+  function seedKindHint(q) {
+    const s = String(q || '').trim();
+    if (/^[HG]\s*0*\d+$/i.test(s) || /^[HG]\d+$/i.test(s)) return 'strongs';
+    if (/[\u0590-\u05FF\u0370-\u03FF\u1F00-\u1FFF]/.test(s)) return 'script';
+    if (/\b\d+\s*[:.]\s*\d+\s*[-–]\s*\d+\s*[:.]\s*\d+\s*$/.test(s)) return 'cross-range';
+    if (/^(?:(?:1|2|3)\s*)?[a-z][a-z\s.]*\s+\d+(?:\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?)?(?:\s*[-–]\s*\d+)?$/i.test(s) && !parseRef(s)) return 'reference';
+    return '';
+  }
+
+  function seedKindMessage(kind) {
+    if (kind === 'strongs') return 'Strong’s numbers are word-family searches, not journey seeds. Open Find the Root to search this entry.';
+    if (kind === 'script') return 'Hebrew and Greek script are not topic seeds. Open Find the Root to search the original-language word.';
+    if (kind === 'cross-range') return 'Verse ranges must stay within one chapter. Try a range such as John 3:16-18.';
+    if (kind === 'reference') return 'That reference was not recognized. Check the book, chapter, and verse, or choose a verse with Browse Bible.';
+    return '';
+  }
+
   // Every verse matching any term in a topic, using the same stemming/prefix
   // rules as searchTopic but without its top-40 display cap.
   function topicHitVerses(q) {
@@ -417,6 +437,10 @@
   function buildCompound(parts) {
     if (!IDX) buildIndex();
     if (!GR) buildGraph();
+    for (const part of parts) {
+      const kind = seedKindHint(part);
+      if (kind) return { error: seedKindMessage(kind) + ' Compound parts must be verse references or English topics.' };
+    }
     const parsed = parts.map(part => {
       const r = parseRef(part);
       return r ? { type: 'ref', r } : { type: 'topic', q: part, res: searchTopic(part) };
@@ -2128,6 +2152,11 @@
           ? 'This verse is not included in the Berean Standard Bible.'
           : 'Berean Standard Bible preview.')
         : 'Choose a word below to seed the journey with, or use the whole verse.';
+      return;
+    }
+    const hint = seedKindHint(q);
+    if (hint) {
+      note.textContent = seedKindMessage(hint);
       return;
     }
     const res = searchTopic(q);
