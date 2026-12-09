@@ -42,7 +42,7 @@
     </header>
 
     <div class="intro">
-      <p class="sub">Enter a verse or a topic. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud. Combine seeds with <b>+</b> or <b>;</b> to stay on a shared theme.</p>
+      <p class="sub">Enter a verse, a topic, or an advanced search. The Treasury of Scripture Knowledge keeps leading from one verse to the next, reading each aloud. Combine seeds with <b>+</b> or <b>;</b> to stay on a shared theme.</p>
 
       <details class="seed-guide" id="seedGuide">
         <summary>
@@ -66,6 +66,13 @@
             <p>Join parts with <code>+</code> or <code>;</code>. Each part gets equal weight, and the walk stays inside the combined theme. You can mix references and topics. If one part matches nothing, the whole seed stops with a message.</p>
           </section>
           <section>
+            <h3>Advanced search</h3>
+            <p><code>love AND fear</code> · <code>"faith in Christ"</code> · <code>sincer*</code> · <code>Abram OR Abraham</code> · <code>James NOT John</code></p>
+            <p>Use <code>AND</code>, <code>OR</code>, and <code>NOT</code> in uppercase, with parentheses for groups: <code>Jesus AND (faith OR love)</code> · <code>(good AND works) OR faith</code> · <code>(Jesus AND faith) NOT (love OR truth)</code>.</p>
+            <p>These features switch on when the seed contains quotes, <code>*</code>, parentheses, or uppercase <code>AND</code>/<code>OR</code>/<code>NOT</code>; a plain multi-word seed still uses topic search. Inside an expression, unquoted words are all required; quotes make an exact phrase; <code>*</code> stands for one or more letters. A reference needs a chapter (<code>John 3:16</code>); a bare book name is a word, so <code>James NOT John</code> excludes the word John.</p>
+            <p>Advanced search loops through every matching verse instead of following cross-references, and the Scripture scope limits the results. Search uses King James wording. Reach for <code>+</code> or <code>;</code> only for compound seeds; don’t mix them with advanced search.</p>
+          </section>
+          <section>
             <h3>Not journey seeds</h3>
             <ul class="sg-no">
               <li>Strong’s numbers like <code>H8104</code> or <code>G25</code> — use <a href="roots.html">Find the Root</a>.</li>
@@ -84,8 +91,8 @@
       <section class="left">
         <!-- Input & Topic Search -->
         <form id="seedForm" class="seed" autocomplete="off">
-          <label class="sr" for="q">Verse or topic</label>
-          <input id="q" type="text" placeholder="John 3:16, Psalm 23, forgiveness, or love + mercy" spellcheck="false">
+          <label class="sr" for="q">Verse, topic, or search</label>
+          <input id="q" type="text" placeholder="John 3:16, forgiveness, love + mercy, or &quot;faith in Christ&quot;" spellcheck="false">
           <button class="btn primary" type="submit">Start</button>
           <button class="btn browse-btn" id="browseBible" type="button" aria-expanded="false" aria-controls="bibleBrowser">Browse Bible</button>
         </form>
@@ -99,6 +106,8 @@
           <button class="chip" type="button">rest</button>
           <button class="chip" type="button">Isaiah 53</button>
           <button class="chip" type="button">love + mercy</button>
+          <button class="chip" type="button">sincer*</button>
+          <button class="chip" type="button">Jesus AND (faith OR love)</button>
           <button class="chip" type="button">Exodus 34:6-7 + 1 John 4:16</button>
         </div>
 

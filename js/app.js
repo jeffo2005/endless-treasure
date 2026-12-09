@@ -265,6 +265,265 @@
     return { ids: out.slice(0, limit).map(x => x[0]), terms, match };
   }
 
+  /* ---------- Advanced Search (boolean word/phrase/reference matches) ---------- */
+  // Advanced search is a hard search: the query evaluates to an exact set of
+  // verses, and the journey loops through that set like a root-word playlist.
+  // It never follows cross-references or reads on outside the result set.
+  let SURF = null, SURF_WORDS = null, ALL_VERSES = null;
+  const PHRASE_CACHE = new Map();
+
+  function buildSurfaceIndex() {
+    if (SURF) return;
+    SURF = new Map();
+    for (let v = 0; v < TEXT.length; v++) {
+      const seen = new Set();
+      for (const w of TEXT[v].toLowerCase().match(/[a-z]+/g) || []) {
+        if (seen.has(w)) continue;
+        seen.add(w);
+        let a = SURF.get(w);
+        if (!a) SURF.set(w, a = []);
+        a.push(v);
+      }
+    }
+    SURF_WORDS = Array.from(SURF.keys());
+  }
+
+  const searchEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  function wildcardRegex(term) {
+    const body = term.split('*').map(searchEsc).join('.+');
+    return new RegExp('^' + body + '$');
+  }
+
+  function termVerses(term) {
+    buildSurfaceIndex();
+    const out = new Set();
+    if (term.indexOf('*') >= 0) {
+      const re = wildcardRegex(term);
+      for (const w of SURF_WORDS) {
+        if (!re.test(w)) continue;
+        for (const v of SURF.get(w)) out.add(v);
+      }
+      return out;
+    }
+    for (const v of SURF.get(term) || []) out.add(v);
+    return out;
+  }
+
+  function phraseVerses(phrase) {
+    const words = phrase.toLowerCase().match(/[a-z]+/g) || [];
+    if (!words.length) return new Set();
+    const key = words.join(' ');
+    const cached = PHRASE_CACHE.get(key);
+    if (cached) return new Set(cached);
+    buildSurfaceIndex();
+    const posts = words.map(w => SURF.get(w) || []);
+    if (posts.some(a => !a.length)) {
+      PHRASE_CACHE.set(key, []);
+      return new Set();
+    }
+    let pivot = posts[0];
+    for (const a of posts) if (a.length < pivot.length) pivot = a;
+    const out = new Set();
+    for (const v of pivot) {
+      const toks = TEXT[v].toLowerCase().match(/[a-z]+/g) || [];
+      for (let i = 0; i + words.length <= toks.length; i++) {
+        let ok = true;
+        for (let k = 0; k < words.length; k++) {
+          if (toks[i + k] !== words[k]) { ok = false; break; }
+        }
+        if (ok) { out.add(v); break; }
+      }
+    }
+    PHRASE_CACHE.set(key, Array.from(out));
+    return out;
+  }
+
+  function refVerses(r) {
+    const out = new Set();
+    if (r.chapterOnly) {
+      const k = chapOf(r.i);
+      for (let v = 0; v < CH[k][2]; v++) out.add(chapStart[k] + v);
+    } else {
+      for (let k = 0; k < r.n; k++) out.add(r.i + k);
+    }
+    return out;
+  }
+
+  function allVerses() {
+    if (!ALL_VERSES) {
+      ALL_VERSES = new Set();
+      for (let v = 0; v < TEXT.length; v++) ALL_VERSES.add(v);
+    }
+    return ALL_VERSES;
+  }
+
+  function unionSets(a, b) {
+    const out = new Set(a);
+    for (const v of b) out.add(v);
+    return out;
+  }
+
+  function intersectSets(a, b) {
+    const small = a.size <= b.size ? a : b;
+    const big = small === a ? b : a;
+    const out = new Set();
+    for (const v of small) if (big.has(v)) out.add(v);
+    return out;
+  }
+
+  function differenceSets(a, b) {
+    const out = new Set();
+    for (const v of a) if (!b.has(v)) out.add(v);
+    return out;
+  }
+
+  function isAdvancedQuery(q) {
+    const s = String(q || '');
+    if (/["“”]/.test(s)) return true;
+    if (s.indexOf('*') >= 0) return true;
+    if (/[()]/.test(s)) return true;
+    return /(^|[^A-Za-z])(AND|OR|NOT)([^A-Za-z]|$)/.test(s);
+  }
+
+  // References inside an expression need a chapter number. Bare book names
+  // (James, John) stay words, so "James NOT John" behaves like BLB's example.
+  const REF_OPERAND_RE = /^(?:(?:[1-3]|I{1,3})\s+)?(?:[A-Za-z]+(?:\s+of\s+[A-Za-z]+)?)\.?\s+\d{1,3}(?:\s*[:.]\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)?/;
+
+  function searchError(message) {
+    const err = new Error(message);
+    err.isSearchError = true;
+    return err;
+  }
+
+  function tokenizeSearch(q) {
+    const s = String(q || '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+    const tokens = [];
+    let i = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (c === '(') { tokens.push({ t: '(' }); i++; continue; }
+      if (c === ')') { tokens.push({ t: ')' }); i++; continue; }
+      if (c === '"') {
+        const j = s.indexOf('"', i + 1);
+        if (j < 0) throw searchError('Unclosed quotation mark. Add a closing " to finish the phrase.');
+        const phrase = s.slice(i + 1, j).trim();
+        if (!phrase) throw searchError('Quoted phrases need at least one word.');
+        tokens.push({ t: 'phrase', v: phrase });
+        i = j + 1;
+        continue;
+      }
+      const rest = s.slice(i);
+      const rm = REF_OPERAND_RE.exec(rest);
+      if (rm) {
+        const raw = rm[0].trim();
+        const r = parseRef(raw);
+        if (r && r.error) throw searchError(r.error);
+        if (r) {
+          tokens.push({ t: 'ref', r, v: raw });
+          i += rm[0].length;
+          continue;
+        }
+      }
+      const wm = /^[^\s()"]+/.exec(rest);
+      const raw = wm[0];
+      if (raw === 'AND' || raw === 'OR' || raw === 'NOT') {
+        tokens.push({ t: raw.toLowerCase() });
+      } else if (/^[+;]+$/.test(raw)) {
+        throw searchError('Advanced search uses AND, OR, and NOT. The + and ; separators are for compound seeds and cannot be mixed with advanced search.');
+      } else {
+        const cleaned = raw.replace(/[^A-Za-z*]/g, '').replace(/\*+/g, '*').toLowerCase();
+        if (!cleaned) { i += raw.length; continue; }
+        if (!cleaned.replace(/\*/g, '')) throw searchError('A wildcard needs letters around it, such as sincer*.');
+        tokens.push({ t: 'term', v: cleaned });
+      }
+      i += raw.length;
+    }
+    return tokens;
+  }
+
+  function parseSearch(tokens) {
+    let pos = 0;
+    const peek = () => tokens[pos];
+    const next = () => tokens[pos++];
+
+    function parseOr() {
+      let node = parseAnd();
+      while (peek() && peek().t === 'or') {
+        next();
+        node = { t: 'or', a: node, b: parseAnd() };
+      }
+      return node;
+    }
+
+    function parseAnd() {
+      let node = parseNot();
+      for (;;) {
+        const p = peek();
+        if (!p) break;
+        if (p.t === 'and') { next(); node = { t: 'and', a: node, b: parseNot() }; continue; }
+        if (p.t === 'or' || p.t === ')') break;
+        node = { t: 'and', a: node, b: parseNot() };
+      }
+      return node;
+    }
+
+    function parseNot() {
+      if (peek() && peek().t === 'not') {
+        next();
+        return { t: 'not', a: parseNot() };
+      }
+      return parsePrimary();
+    }
+
+    function parsePrimary() {
+      const p = next();
+      if (!p) throw searchError('Expected a search term.');
+      if (p.t === '(') {
+        const node = parseOr();
+        if (!peek() || peek().t !== ')') throw searchError('Unbalanced parentheses. Add a closing ) for each opening (');
+        next();
+        return node;
+      }
+      if (p.t === ')') throw searchError('Unexpected closing parenthesis.');
+      if (p.t === 'and' || p.t === 'or' || p.t === 'not') {
+        throw searchError('Expected a search term before ' + p.t.toUpperCase() + '.');
+      }
+      if (p.t === 'term') return { t: 'term', v: p.v };
+      if (p.t === 'phrase') return { t: 'phrase', v: p.v };
+      if (p.t === 'ref') return { t: 'ref', r: p.r };
+      throw searchError('That search expression could not be read.');
+    }
+
+    const ast = parseOr();
+    if (pos < tokens.length) {
+      if (tokens[pos].t === ')') throw searchError('Unbalanced parentheses.');
+      throw searchError('Unexpected text in the search expression.');
+    }
+    return ast;
+  }
+
+  function evalSearch(node) {
+    if (!node) return new Set();
+    if (node.t === 'and') return intersectSets(evalSearch(node.a), evalSearch(node.b));
+    if (node.t === 'or') return unionSets(evalSearch(node.a), evalSearch(node.b));
+    if (node.t === 'not') return differenceSets(allVerses(), evalSearch(node.a));
+    if (node.t === 'phrase') return phraseVerses(node.v);
+    if (node.t === 'ref') return refVerses(node.r);
+    return termVerses(node.v);
+  }
+
+  function runSearch(q) {
+    let tokens;
+    try {
+      tokens = tokenizeSearch(q);
+      if (!tokens.length) throw searchError('Type a word, phrase, reference, or boolean expression.');
+      return { matches: evalSearch(parseSearch(tokens)) };
+    } catch (e) {
+      return { error: e.isSearchError ? e.message : 'That search could not be read.' };
+    }
+  }
+
   /* ---------- Link Graph & Personalized PageRank ---------- */
   let GR = null, INADJ = null;
   function buildGraph() {
@@ -1340,7 +1599,24 @@
       }
     }
 
-    return { start, stop };
+    // Drop queued verses that no longer belong to the playlist order (for
+    // example after a scope change or shuffle toggle). The verse on screen is
+    // kept so it can finish; the next kept verse is the one the new list says
+    // comes next, and any gap attached to a dropped verse goes with it.
+    function retain(keep) {
+      const out = [];
+      let droppedStep = false;
+      for (const it of queue) {
+        if (it.step && !keep(it.step)) { droppedStep = true; continue; }
+        if (it.kind === 'gap' && droppedStep) { droppedStep = false; continue; }
+        if (it.step) droppedStep = false;
+        out.push(it);
+      }
+      queue.length = 0;
+      queue.push(...out);
+    }
+
+    return { start, stop, retain };
   })();
 
   /* ---------- State & UI Rendering ---------- */
@@ -1502,24 +1778,34 @@
   // current verse when it is still in scope (else the nearest one after it).
   function refilterPlaylist() {
     if (!PL) return;
-    const here = PL.list[PL.pos];
+    const here = cur.i;
     const filt = PL.base.filter(catOK);
+    const isSearch = PL.kind === 'search';
     if (!filt.length) {
       PL.filt = null;
       applyShuffle();
       PL.pos = Math.max(0, PL.list.indexOf(here));
-      $('seedNote').innerHTML = 'No ' + esc(catLabel()) + ' verses contain ' + esc(PL.label) + ' — playing all ' + PL.base.length + '. It appears in: ' + catAdviceHtml(PL.base);
+      $('seedNote').innerHTML = 'No ' + esc(catLabel()) + (isSearch ? ' verses match ' : ' verses contain ') + esc(PL.label) +
+        ' — playing all ' + PL.base.length + '. ' + (isSearch ? 'Matches appear' : 'It appears') + ' in: ' + catAdviceHtml(PL.base, isSearch ? PL.query : null);
+      syncQueuedPlaylist();
       renderNext();
       return;
     }
     PL.filt = CAT === 'all' ? null : filt;
     applyShuffle();
     let p = PL.list.indexOf(here);
-    if (p < 0) p = PL.list.findIndex(v => v >= here);
+    if (p < 0) {
+      // The current verse fell out of scope: restart at the next in-scope verse
+      // in Bible order. Find it in `filt` (still sorted), not in the shuffled
+      // list, or "next" would mean the next item in a random order.
+      const target = filt.find(v => v >= here);
+      p = PL.list.indexOf(target == null ? PL.list[0] : target);
+    }
     PL.pos = Math.max(0, p);
     $('seedNote').textContent = CAT === 'all'
-      ? 'Playing all ' + PL.base.length + ' verses with ' + PL.label + '.'
-      : 'Scope: ' + filt.length + ' of ' + PL.base.length + ' verses with ' + PL.label + '.';
+      ? 'Playing all ' + PL.base.length + (isSearch ? ' matches for ' : ' verses with ') + PL.label + '.'
+      : 'Scope: ' + filt.length + ' of ' + PL.base.length + (isSearch ? ' matches for ' : ' verses with ') + PL.label + ' within ' + catLabel() + '.';
+    syncQueuedPlaylist();
     renderNext();
   }
 
@@ -1538,10 +1824,10 @@
   }
 
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const GLYPH = { seed: '●', ref: '↳', next: '→', return: '⟲', word: '◆' };
+  const GLYPH = { seed: '●', ref: '↳', next: '→', return: '⟲', word: '◆', search: '⌕' };
 
   // Persistent legend explaining the pathway symbols (rendered under the trail card)
-  const GLYPH_LABEL = { seed: 'Start', ref: 'Cross-reference', next: 'Read on', return: 'Return to topic', word: 'Word occurrence' };
+  const GLYPH_LABEL = { seed: 'Start', ref: 'Cross-reference', next: 'Read on', return: 'Return to topic', word: 'Word occurrence', search: 'Search match' };
   $('legend').innerHTML = Object.keys(GLYPH)
     .map(k => '<span class="lg"><span class="lg-g" aria-hidden="true">' + GLYPH[k] + '</span> ' + GLYPH_LABEL[k] + '</span>')
     .join('<span class="lg-sep" aria-hidden="true">·</span>');
@@ -1549,7 +1835,8 @@
   function viaText(s) {
     if (s.via === 'ref') return 'Cross-reference from ' + refOf(s.from) + ' · strength ' + s.votes;
     if (s.via === 'next') return 'Reading on from ' + refOf(s.from);
-    if (s.via === 'word' && PL) return PL.ids.length > 1 ? PL.label : SW.d[PL.id][0] + ' ' + PL.id;
+    if (s.via === 'search' && PL) return PL.label;
+    if (s.via === 'word' && PL && PL.kind !== 'search') return PL.ids.length > 1 ? PL.label : SW.d[PL.id][0] + ' ' + PL.id;
     if (s.via === 'return') return 'No close link left, so returning to a verse near your topic';
     return 'Starting verse';
   }
@@ -1567,7 +1854,9 @@
 
   function renderNext() {
     const ul = $('nextList');
-    $('nextHead').textContent = PL ? 'Next occurrences' : 'Where it can go from here';
+    $('nextHead').textContent = PL
+      ? (PL.kind === 'search' ? 'Next search matches' : 'Next occurrences')
+      : 'Where it can go from here';
     if (PL) {
       ul.innerHTML = PL.list.slice(PL.pos + 1, PL.pos + 7).map(v =>
         '<li><button type="button" data-t="' + v + '">' + esc(refOf(v)) + '</button></li>').join('') ||
@@ -1591,6 +1880,14 @@
   function show(step) {
     if (omittedStep && omittedStep !== step) omittedStep = null;
     cur = step;
+    // Keep the playlist pointer on the verse actually on screen. The audio
+    // pipeline prefetches the next verse, so without this the pointer (and the
+    // next-match list, shuffle/scope re-filtering, and resumed playback) can
+    // sit one ahead of what is displayed.
+    if (PL && PL.list) {
+      const p = PL.list.indexOf(step.i);
+      if (p >= 0) PL.pos = p;
+    }
     if (!step.shown) {
       step.shown = true;
       trail.unshift(step);
@@ -1712,18 +2009,29 @@
 
   function advance() {
     if (PL) {
-      PL.pos++;
+      // Step from the verse on screen, not from PL.pos: the audio pipeline
+      // enqueues ahead, so PL.pos is usually already one past `cur`. Stepping
+      // PL.pos directly would skip a match on resume, Skip/Next, or a restore.
+      let p = PL.list.indexOf(cur.i);
+      if (p < 0) p = PL.pos - 1;   // scope re-filter left the pointer on the next in-scope verse
+      PL.pos = p + 1;
       if (PL.pos >= PL.list.length) {
         PL.pos = 0;
         applyShuffle();
       }
-      return wordStep(PL.pos);
+      return playlistStep(PL.pos);
     }
     ensureAnchor();
     return chooseNext(cur, A, S, +$('jump').value / 100, K());
   }
 
-  const wordStep = p => ({ i: PL.list[p], n: 1, via: 'word', k: p, total: PL.list.length });
+  const playlistStep = p => ({
+    i: PL.list[p],
+    n: 1,
+    via: PL.kind === 'search' ? 'search' : 'word',
+    k: p,
+    total: PL.list.length
+  });
 
   function applyShuffle() {
     const src = PL.filt || PL.base;
@@ -1737,6 +2045,17 @@
       [a[k], a[j]] = [a[j], a[k]];
     }
     PL.list = a;
+  }
+
+  // A prefetched verse is one step ahead of the screen. After the playlist is
+  // re-filtered or re-shuffled, discard any queued step that is no longer the
+  // upcoming one, so playback cannot skip a match or read outside the new set.
+  function syncQueuedPlaylist() {
+    if (!running || !PL || !PL.list.length) return;
+    const at = PL.list.indexOf(cur.i);
+    const nextIdx = at >= 0 ? at + 1 : PL.pos;
+    const next = nextIdx < PL.list.length ? PL.list[nextIdx] : null;
+    player.retain(step => step.i === cur.i || step.i === next);
   }
 
   function renderPicker(q, active) {
@@ -1774,7 +2093,7 @@
     const base = occOfMany(ids);
     const d = SW.d[id];
     const title = label || (ids.length > 1 ? d[0] + ' word family' : d[0] + ' (' + id + ')');
-    PL = { id, ids, label: title, base, filt: null, list: base, pos: 0 };
+    PL = { kind: 'word', id, ids, label: title, base, filt: null, list: base, pos: 0 };
     const rootLink = $('findRootLink');
     if (rootLink) rootLink.href = 'roots.html?word=' + encodeURIComponent(id);
     try { sessionStorage.setItem('et_root_last', id); } catch (e) {}
@@ -1804,7 +2123,7 @@
     if ($('words').dataset.mode === 'verse' && lastRoot) renderRootPicker(lastRoot.v, lastRoot.word, id, true);
     else if ($('words').dataset.q) renderPicker($('words').dataset.q, id);
     else $('words').hidden = true;
-    const step = wordStep(PL.pos);
+    const step = playlistStep(PL.pos);
     show(step);
     go(step);
     return true;
@@ -1812,6 +2131,66 @@
 
   function startWord(id, fromVerse) {
     return startWordList([id], '', fromVerse);
+  }
+
+  // A search playlist is the hard-constrained counterpart to a word playlist:
+  // every matching verse, in Bible order (or shuffled), looping at the end.
+  function startSearchPlaylist(q, matches) {
+    const note = $('seedNote');
+    const base = Array.from(matches).sort((a, b) => a - b);
+    if (!base.length) {
+      note.innerHTML = 'No verses matched “' + esc(q) + '”. Check the spelling, try a broader word, or use <code>sincer*</code> for inflections.' +
+        (BIBLE === 'bsb' ? ' Search uses King James wording, which may differ from the BSB.' : '');
+      return;
+    }
+    const inScope = CAT === 'all' ? null : base.filter(catOK);
+    const label = '“' + q + '”';
+    PL = {
+      kind: 'search',
+      query: q,
+      label,
+      base,
+      filt: inScope && inScope.length ? inScope : null,
+      list: inScope && inScope.length ? inScope : base,
+      pos: 0
+    };
+    THEME = null;
+    $('shuffleWrap').hidden = false;
+    updateCatGrey(base);
+    if (!inScope) {
+      note.textContent = 'Playing all ' + base.length + ' matches for ' + label +
+        ($('shuffle').checked ? ' in shuffled order.' : ' in Bible order.') + ' It loops through the matches.' +
+        (BIBLE === 'bsb' ? ' Search uses King James wording; the BSB is used for playback.' : '');
+    } else if (!inScope.length) {
+      note.innerHTML = 'No ' + esc(catLabel()) + ' verses match ' + esc(label) + ' — playing all ' + base.length +
+        '. Matches appear in: ' + catAdviceHtml(base, q);
+    } else {
+      note.textContent = 'Playing ' + inScope.length + ' of ' + base.length + ' matches for ' + label + ' within ' + catLabel() +
+        ($('shuffle').checked ? ' in shuffled order.' : ' in Bible order.') + ' It loops through the matches.' +
+        (BIBLE === 'bsb' ? ' Search uses King James wording; the BSB is used for playback.' : '');
+    }
+    applyShuffle();
+    $('versePreview').hidden = true;
+    clearPickerContext();
+    const step = playlistStep(0);
+    show(step);
+    go(step);
+  }
+
+  function startSearch(q) {
+    const note = $('seedNote');
+    clearPickerContext();
+    $('versePreview').hidden = true;
+    if (/[+;]/.test(q)) {
+      note.textContent = 'Advanced search uses AND, OR, and NOT. The + and ; separators are for compound seeds and cannot be mixed with advanced search.';
+      return;
+    }
+    const built = runSearch(q);
+    if (built.error) {
+      note.textContent = built.error;
+      return;
+    }
+    startSearchPlaylist(q, built.matches);
   }
 
   /* ---------- Verse Preview: word-as-seed choice ---------- */
@@ -1846,7 +2225,21 @@
 
   function saveJourneyState() {
     try {
-      if (!A) ensureAnchor();
+      const plState = PL ? {
+        kind: PL.kind || 'word',
+        id: PL.id,
+        ids: PL.ids,
+        query: PL.query,
+        label: PL.label,
+        base: PL.base,
+        filt: PL.filt,
+        list: PL.list,
+        pos: PL.pos
+      } : null;
+      if (!A) {
+        A = anchorFromRef(cur.i, cur.n, false);
+        A_SPEC = { type: 'ref', i: cur.i, n: cur.n, whole: false };
+      }
       const box = $('words');
       const state = {
         v: 1,
@@ -1854,7 +2247,7 @@
         trail: trail,
         S: { step: S.step, last: Array.from(S.last) },
         anchor: A_SPEC,
-        pl: PL ? { id: PL.id, ids: PL.ids, label: PL.label, base: PL.base, filt: PL.filt, list: PL.list, pos: PL.pos } : null,
+        pl: plState,
         bible: BIBLE,
         cat: CAT,
         shuffle: !!$('shuffle').checked,
@@ -1934,14 +2327,35 @@
     S.step = Math.max(S.step, trail.length);
 
     PL = null;
-    if (st.pl && Array.isArray(st.pl.ids) && st.pl.ids.length) {
+    const okVerse = v => Number.isInteger(v) && v >= 0 && v < TEXT.length;
+    if (st.pl && st.pl.kind === 'search' && typeof st.pl.query === 'string') {
+      let base = Array.isArray(st.pl.base) ? st.pl.base.filter(okVerse) : [];
+      if (!base.length) {
+        const built = runSearch(st.pl.query);
+        if (!built.error) base = Array.from(built.matches).sort((a, b) => a - b);
+      }
+      if (base.length) {
+        const filt = Array.isArray(st.pl.filt) ? st.pl.filt.filter(okVerse) : null;
+        const list = Array.isArray(st.pl.list) ? st.pl.list.filter(okVerse) : (filt && filt.length ? filt : base);
+        PL = {
+          kind: 'search',
+          query: st.pl.query,
+          label: typeof st.pl.label === 'string' ? st.pl.label : '“' + st.pl.query + '”',
+          base,
+          filt: filt && filt.length ? filt : null,
+          list: list.length ? list : base,
+          pos: Math.max(0, Math.min(Number.isInteger(st.pl.pos) ? st.pl.pos : 0, Math.max(0, (list.length ? list : base).length - 1)))
+        };
+        if (PL.pos >= PL.list.length) PL.pos = 0;
+      }
+    } else if (st.pl && Array.isArray(st.pl.ids) && st.pl.ids.length) {
       const ids = st.pl.ids.filter(id => SW.d[id] && SW.o[id]);
       if (ids.length) {
-        const ok = v => Number.isInteger(v) && v >= 0 && v < TEXT.length;
-        const base = Array.isArray(st.pl.base) && st.pl.base.length ? st.pl.base.filter(ok) : occOfMany(ids);
-        const filt = Array.isArray(st.pl.filt) && st.pl.filt.length ? st.pl.filt.filter(ok) : null;
-        const list = Array.isArray(st.pl.list) && st.pl.list.length ? st.pl.list.filter(ok) : (filt || base);
+        const base = Array.isArray(st.pl.base) && st.pl.base.length ? st.pl.base.filter(okVerse) : occOfMany(ids);
+        const filt = Array.isArray(st.pl.filt) && st.pl.filt.length ? st.pl.filt.filter(okVerse) : null;
+        const list = Array.isArray(st.pl.list) && st.pl.list.length ? st.pl.list.filter(okVerse) : (filt || base);
         PL = {
+          kind: 'word',
           id: ids.indexOf(st.pl.id) >= 0 ? st.pl.id : ids[0],
           ids,
           label: typeof st.pl.label === 'string' ? st.pl.label : '',
@@ -2125,6 +2539,10 @@
     q = q.trim();
     if (!q) return;
     closeReferenceBrowser(false);
+    if (isAdvancedQuery(q)) {
+      startSearch(q);
+      return;
+    }
     const parts = splitSeedExpressions(q);
     if (parts.length > 1) {
       startCompound(parts);
@@ -2463,7 +2881,7 @@
     if (!b) return;
     if (PL) {
       PL.pos = PL.list.indexOf(+b.dataset.t);
-      go(wordStep(PL.pos));
+      go(playlistStep(PL.pos));
       return;
     }
     go({ i: +b.dataset.t, n: spanOf(+b.dataset.t, +b.dataset.n), via: 'ref', from: cur.i, votes: +b.dataset.v });
@@ -2499,9 +2917,20 @@
 
   $('shuffle').addEventListener('change', () => {
     if (!PL) return;
-    const here = PL.list[PL.pos];
+    // Prefer the verse on screen; if a scope change filtered it out, keep the
+    // in-scope verse the playlist is already anchored on instead of moving.
+    const here = PL.list.indexOf(cur.i) >= 0 ? cur.i : PL.list[PL.pos];
     applyShuffle();
-    PL.pos = Math.max(0, PL.list.indexOf(here));
+    let p = PL.list.indexOf(here);
+    if (p < 0) {
+      // The anchor is gone (should not happen when the set is unchanged), so
+      // fall back to the next in-scope verse in Bible order.
+      const src = PL.filt || PL.base;
+      const target = src.find(v => v >= here);
+      p = PL.list.indexOf(target == null ? PL.list[0] : target);
+    }
+    PL.pos = Math.max(0, p);
+    syncQueuedPlaylist();
     renderNext();
   });
 
@@ -2516,17 +2945,25 @@
   // ↺ Reset — clear the whole scope filter: back to All, every chip re-enabled,
   // and also clear any open root-word picker so the journey starts clean.
   $('catsReset').addEventListener('click', () => {
-    const clearingWordJourney = !!PL;
-    const resumePlayback = clearingWordJourney && running;
-    const seed = clearingWordJourney ? { i: cur.i, n: cur.n, via: 'seed' } : null;
-    if (clearingWordJourney) setAnchor(anchorFromRef(cur.i, cur.n, false), { type: 'ref', i: cur.i, n: cur.n, whole: false });
+    // A search is a seed expression, so widening the scope should keep the
+    // search and restore every match instead of dropping into a soft walk.
+    if (PL && PL.kind === 'search') {
+      setCat('all');
+      $('seedNote').textContent = 'Scope reset to The Whole Bible; playing all ' + PL.base.length + ' matches for ' + PL.label + '.';
+      return;
+    }
+    const clearingPlaylist = !!PL;
+    const wasSearch = clearingPlaylist && PL.kind === 'search';
+    const resumePlayback = clearingPlaylist && running;
+    const seed = clearingPlaylist ? { i: cur.i, n: cur.n, via: 'seed' } : null;
+    if (clearingPlaylist) setAnchor(anchorFromRef(cur.i, cur.n, false), { type: 'ref', i: cur.i, n: cur.n, whole: false });
     clearPickerContext();
     updateCatGrey(null);
     setCat('all');
     if (seed) {
-      if (resumePlayback) go(seed); // discard queued word occurrences and continue from here
+      if (resumePlayback) go(seed); // discard queued playlist verses and continue from here
       else show(seed);
-      $('seedNote').textContent = 'Scope reset to The Whole Bible; word journey cleared.';
+      $('seedNote').textContent = 'Scope reset to The Whole Bible; ' + (wasSearch ? 'search' : 'word') + ' journey cleared.';
     } else {
       $('seedNote').textContent = 'Scope reset to The Whole Bible.';
       renderNext();

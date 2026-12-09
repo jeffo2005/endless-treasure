@@ -3,7 +3,7 @@
  * Enables 100% offline access and fast local loading.
  */
 
-const CACHE_NAME = 'endless-treasury-v13';
+const CACHE_NAME = 'endless-treasury-v16';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
