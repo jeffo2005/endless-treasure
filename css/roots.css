@@ -166,7 +166,8 @@ body {
 .root-verse .vp-text { font-size: clamp(1.05rem, 2.6vw, 1.5rem); line-height: 1.9; }
 .root-verse .words { margin-top: 4px; }
 .root-verse .words h2 { margin-bottom: 0; }
-.root-verse .vpword {
+.root-verse .vpword,
+.root-verse .vps-word {
   display: inline;
   overflow-wrap: anywhere;
   white-space: normal;

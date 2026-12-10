@@ -122,6 +122,15 @@
   var verseStrongCache = new Map();
   var searchSequence = 0;
 
+  // Select-part mode belongs to the reference preview only, never the journey
+  // stage. A chosen phrase is handed to index.html as a phrase anchor.
+  var ROOT_VP_STOP = new Set('the and of to a an in that is for with on about verses verse bible scripture scriptures what why how does do from by as it its be are was were this those these me my i you your our us find show play read tell'.split(' '));
+  var rootVpSelecting = false;
+  var rootVpSel = { anchor: null, focus: null, done: false };
+  var rootVpTokens = [];
+  var rootVpDrag = null;
+  var rootVpSuppressClick = false;
+
   function loadBibleData() {
     if (window.G && window.SW) return Promise.resolve();
     if (bibleDataPromise) return bibleDataPromise;
@@ -678,6 +687,11 @@
   function showRootVerse(ref) {
     rootVerse = ref;
     selectedWordVerse = null;
+    rootVpSelecting = false;
+    rootVpSel = { anchor: null, focus: null, done: false };
+    rootVpTokens = [];
+    rootVpDrag = null;
+    rootVpSuppressClick = false;
     results.hidden = true;
     $('rootVersePanel').hidden = false;
     $('rootVpRef').textContent = ref.label;
@@ -689,16 +703,149 @@
     $('rootVersePanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  function rootVpNormalizePhrase(raw) {
+    return String(raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+  }
+
+  function rootVpShortPhrase(s, max) {
+    return s.length > max ? s.slice(0, max - 1).replace(/\s+$/, '') + '…' : s;
+  }
+
+  function rootVpSelectedRange() {
+    if (!rootVpTokens.length || rootVpSel.anchor == null || rootVpSel.focus == null) return null;
+    var from = Math.min(rootVpSel.anchor, rootVpSel.focus);
+    var to = Math.max(rootVpSel.anchor, rootVpSel.focus);
+    if (from < 0 || to >= rootVpTokens.length) return null;
+    return { from: from, to: to };
+  }
+
+  function rootVpSelectedPhrase() {
+    var range = rootVpSelectedRange();
+    if (!range) return '';
+    return rootVpNormalizePhrase(rootVpTokens.slice(range.from, range.to + 1).map(function (t) { return t.text; }).join(' '));
+  }
+
+  function rootVpPhraseHasTerms(phrase) {
+    var words = phrase.toLowerCase().match(/[a-z]+/g) || [];
+    return words.some(function (w) { return w.length > 1 && !ROOT_VP_STOP.has(w); });
+  }
+
+  function syncRootVpSelectUi() {
+    var prompt = $('rootVpSelectPrompt');
+    var toggle = $('rootVpSelectToggle');
+    if (!prompt || !toggle) return;
+    prompt.hidden = rootVpSelecting;
+    toggle.hidden = rootVpSelecting;
+    $('rootVpSelectTools').hidden = !rootVpSelecting;
+    $('rootVpSelectHint').hidden = !rootVpSelecting;
+    $('rootVpSelectConfirm').hidden = !rootVpSelecting;
+    toggle.setAttribute('aria-expanded', rootVpSelecting ? 'true' : 'false');
+    $('rootVpText').classList.toggle('is-selecting', rootVpSelecting);
+    prompt.textContent = rootVerse && rootVerse.count > 1
+      ? 'Would you like to select part of this passage?'
+      : 'Would you like to select part of this verse?';
+    if (rootVpSelecting) syncRootVpSelection();
+  }
+
+  function syncRootVpSelection() {
+    var range = rootVpSelectedRange();
+    document.querySelectorAll('#rootVpText .vps-word').forEach(function (el) {
+      var k = +el.dataset.k;
+      var on = !!range && k >= range.from && k <= range.to;
+      el.classList.toggle('is-selected', on);
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var phrase = rootVpSelectedPhrase();
+    var usable = !!phrase && rootVpPhraseHasTerms(phrase);
+    var btn = $('rootVpUseSelection');
+    if (btn) {
+      btn.disabled = !usable;
+      btn.textContent = usable
+        ? 'Walk “' + rootVpShortPhrase(phrase, 50) + '” →'
+        : 'Walk the selected phrase →';
+    }
+    $('rootVpSelectPreview').textContent = phrase ? '“' + phrase + '”' : 'Select a word or phrase.';
+  }
+
+  function startRootVpSelect() {
+    if (!rootVerse) return;
+    if (!$('rootWords').hidden) {
+      $('rootWords').hidden = true;
+      selectedWordVerse = null;
+    }
+    rootVpSelecting = true;
+    rootVpSel = { anchor: null, focus: null, done: false };
+    rootVpDrag = null;
+    rootVpSuppressClick = false;
+    renderRootVerseText();
+    $('rootVersePanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    var first = document.querySelector('#rootVpText .vps-word');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function cancelRootVpSelect(focusToggle) {
+    rootVpSelecting = false;
+    rootVpSel = { anchor: null, focus: null, done: false };
+    rootVpTokens = [];
+    rootVpDrag = null;
+    rootVpSuppressClick = false;
+    renderRootVerseText();
+    if (focusToggle !== false) $('rootVpSelectToggle').focus();
+  }
+
+  function clearRootVpSelection() {
+    rootVpSel = { anchor: null, focus: null, done: false };
+    syncRootVpSelection();
+  }
+
+  function rootVpTapToken(k, extend) {
+    if (!rootVpSelecting || !Number.isInteger(k)) return;
+    if (rootVpSel.anchor == null || (rootVpSel.done && !extend)) {
+      rootVpSel = { anchor: k, focus: k, done: false };
+    } else {
+      rootVpSel.focus = k;
+      rootVpSel.done = true;
+    }
+    syncRootVpSelection();
+  }
+
+  function useRootVpSelection() {
+    var phrase = rootVpSelectedPhrase();
+    var range = rootVpSelectedRange();
+    if (!range || !phrase || !rootVpPhraseHasTerms(phrase)) return;
+    var verse = rootVpTokens[range.from].v;
+    var url = 'index.html?phrase=' + encodeURIComponent(phrase) +
+      (Number.isInteger(verse) ? '&from=' + verse : '');
+    window.location.href = url;
+  }
+
   function renderRootVerseText() {
     if (!rootVerse) return;
     var box = $('rootVpText');
     var texts = verseText();
     var html = '';
+    var tokens = [];
     for (var i = 0; i < rootVerse.count; i++) {
       var v = rootVerse.start + i;
       var text = texts[v];
       if (rootVerse.count > 1) html += '<span class="vpv">' + (rootVerse.from + i) + '</span>';
       if (!text) { html += '<span class="omitted">Not included in the Berean Standard Bible.</span> '; continue; }
+      if (rootVpSelecting) {
+        text.split(/(\s+)/).forEach(function (part) {
+          if (!part) return;
+          if (/^\s+$/.test(part)) { html += part; return; }
+          if (!/[A-Za-z0-9]/.test(part)) { html += esc(part); return; }
+          var k = tokens.length;
+          tokens.push({ text: part, v: v });
+          html += '<button class="vps-word" type="button" data-k="' + k + '" data-v="' + v +
+            '" aria-pressed="false" title="Select this word">' + esc(part) + '</button>';
+        });
+        html += ' ';
+        continue;
+      }
       if (rootBible === 'bsb') { html += esc(text) + ' '; continue; }
       text.split(/(\s+)/).forEach(function (part) {
         if (!part || /^\s+$/.test(part)) { html += part; return; }
@@ -707,11 +854,13 @@
       });
       html += ' ';
     }
+    rootVpTokens = tokens;
     box.innerHTML = html;
     var hint = $('rootVpHint');
     hint.hidden = rootBible !== 'bsb';
     if (rootBible === 'bsb') $('rootVpHintText').textContent = 'Root words are available in the King James Version.';
     syncRootVersionButtons();
+    syncRootVpSelectUi();
   }
 
   function syncRootVersionButtons() {
@@ -729,6 +878,11 @@
         return;
       }
     }
+    rootVpSelecting = false;
+    rootVpSel = { anchor: null, focus: null, done: false };
+    rootVpTokens = [];
+    rootVpDrag = null;
+    rootVpSuppressClick = false;
     rootBible = version === 'bsb' ? 'bsb' : 'kjv';
     syncRootVersionButtons();
     renderRootVerseText();
@@ -738,10 +892,85 @@
     if (!$('bibleBrowser').hidden) renderRootChapter();
   }
 
-  $('rootVpText').addEventListener('click', function (e) {
+  var rootVpTextEl = $('rootVpText');
+
+  function rootVpTokenAtPoint(x, y) {
+    var el = document.elementFromPoint(x, y);
+    var token = el && el.closest('#rootVpText .vps-word');
+    return token ? +token.dataset.k : null;
+  }
+
+  rootVpTextEl.addEventListener('pointerdown', function (e) {
+    if (!rootVpSelecting) return;
+    var token = e.target.closest('.vps-word');
+    if (!token) return;
+    rootVpSuppressClick = false;
+    rootVpDrag = {
+      id: e.pointerId,
+      start: +token.dataset.k,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      moved: false
+    };
+  });
+
+  rootVpTextEl.addEventListener('pointermove', function (e) {
+    var d = rootVpDrag;
+    if (!rootVpSelecting || !d || e.pointerId !== d.id) return;
+    var dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.active) {
+      var horizontal = Math.abs(dx) >= 8 && Math.abs(dx) >= Math.abs(dy);
+      var mouseDrag = e.pointerType === 'mouse' && Math.hypot(dx, dy) >= 8;
+      if (!horizontal && !mouseDrag) return;
+      d.active = true;
+      d.moved = true;
+      rootVpSel = { anchor: d.start, focus: d.start, done: false };
+      try { rootVpTextEl.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    var k = rootVpTokenAtPoint(e.clientX, e.clientY);
+    if (k != null) {
+      rootVpSel.focus = k;
+      rootVpSel.done = true;
+      syncRootVpSelection();
+    }
+    if (e.cancelable) e.preventDefault();
+  });
+
+  function endRootVpDrag(e) {
+    var d = rootVpDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (d.moved) {
+      rootVpSuppressClick = true;
+      setTimeout(function () { rootVpSuppressClick = false; }, 180);
+    }
+    rootVpDrag = null;
+    try { rootVpTextEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+
+  rootVpTextEl.addEventListener('pointerup', endRootVpDrag);
+  rootVpTextEl.addEventListener('pointercancel', endRootVpDrag);
+
+  rootVpTextEl.addEventListener('click', function (e) {
+    if (rootVpSelecting) {
+      var token = e.target.closest('.vps-word');
+      if (!token) return;
+      if (rootVpSuppressClick) { rootVpSuppressClick = false; return; }
+      rootVpTapToken(+token.dataset.k, e.shiftKey);
+      return;
+    }
     var button = e.target.closest('.vpword');
     if (!button || rootBible !== 'kjv') return;
     renderRootWordPicker(+button.dataset.v, button.dataset.rootword);
+  });
+  $('rootVpSelectToggle').addEventListener('click', startRootVpSelect);
+  $('rootVpSelectClear').addEventListener('click', clearRootVpSelection);
+  $('rootVpSelectCancel').addEventListener('click', function () { cancelRootVpSelect(true); });
+  $('rootVpUseSelection').addEventListener('click', useRootVpSelection);
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !rootVpSelecting) return;
+    e.preventDefault();
+    cancelRootVpSelect(true);
   });
   $('rootWlist').addEventListener('click', function (e) {
     var button = e.target.closest('.wchip[data-id]');
@@ -758,7 +987,14 @@
     }
     $('rootCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
-  $('rootVpClose').addEventListener('click', function () { $('rootVersePanel').hidden = true; });
+  $('rootVpClose').addEventListener('click', function () {
+    rootVpSelecting = false;
+    rootVpSel = { anchor: null, focus: null, done: false };
+    rootVpTokens = [];
+    rootVpDrag = null;
+    rootVpSuppressClick = false;
+    $('rootVersePanel').hidden = true;
+  });
   $('rootVpSwitchKjv').addEventListener('click', function () { setRootBible('kjv'); });
   $('rootVersePanel').addEventListener('click', function (e) {
     var ver = e.target.closest('.bb-ver');

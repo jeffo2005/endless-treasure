@@ -104,6 +104,20 @@
           </div>
         </div>
         <blockquote class="verse vp-text" id="rootVpText"></blockquote>
+        <!-- Select-part is intentionally scoped to this reference preview, not the live journey stage. -->
+        <div class="vp-select" id="rootVpSelectBar">
+          <span class="vp-select-prompt" id="rootVpSelectPrompt">Would you like to select part of this verse?</span>
+          <button class="vp-select-toggle" id="rootVpSelectToggle" type="button" aria-expanded="false" aria-controls="rootVpText">Select part</button>
+          <span class="vp-select-tools" id="rootVpSelectTools" hidden>
+            <button class="vp-select-toggle" id="rootVpSelectClear" type="button">Clear</button>
+            <button class="vp-select-toggle" id="rootVpSelectCancel" type="button">Cancel</button>
+          </span>
+        </div>
+        <p class="vp-select-hint" id="rootVpSelectHint" hidden>Tap the first word, then the last word — or drag across them.</p>
+        <div class="vp-select-confirm" id="rootVpSelectConfirm" hidden>
+          <button class="btn primary" id="rootVpUseSelection" type="button" disabled>Walk the selected phrase →</button>
+          <span class="vp-select-preview" id="rootVpSelectPreview" aria-live="polite"></span>
+        </div>
         <p class="vp-hint" id="rootVpHint" hidden><span id="rootVpHintText">Root words are available in the King James Version.</span> <button class="vp-switch" id="rootVpSwitchKjv" type="button">Switch to KJV</button></p>
         <div class="words" id="rootWords" hidden>
           <h2 id="rootWordsHead">Choose the original word</h2>

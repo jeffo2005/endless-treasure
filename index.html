@@ -198,6 +198,20 @@
             <button id="vpWholeVerse" class="btn primary" type="button">Use this verse as seed</button>
           </div>
           <blockquote class="verse vp-text" id="vpText"></blockquote>
+          <!-- Select-part is intentionally scoped to this reference preview, not the live stage. -->
+          <div class="vp-select" id="vpSelectBar">
+            <span class="vp-select-prompt" id="vpSelectPrompt">Would you like to select part of this verse?</span>
+            <button class="vp-select-toggle" id="vpSelectToggle" type="button" aria-expanded="false" aria-controls="vpText">Select part</button>
+            <span class="vp-select-tools" id="vpSelectTools" hidden>
+              <button class="vp-select-toggle" id="vpSelectClear" type="button">Clear</button>
+              <button class="vp-select-toggle" id="vpSelectCancel" type="button">Cancel</button>
+            </span>
+          </div>
+          <p class="vp-select-hint" id="vpSelectHint" hidden>Tap the first word, then the last word — or drag across them.</p>
+          <div class="vp-select-confirm" id="vpSelectConfirm" hidden>
+            <button class="btn primary" id="vpUseSelection" type="button" disabled>Use selected part as seed</button>
+            <span class="vp-select-preview" id="vpSelectPreview" aria-live="polite"></span>
+          </div>
           <p class="vp-hint" id="vpHint" hidden><span id="vpHintText">Root words are available in the King James Version.</span> <button class="vp-switch" id="vpSwitchKjv" type="button">Switch to KJV</button></p>
         </div>
 

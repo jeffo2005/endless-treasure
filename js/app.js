@@ -645,6 +645,40 @@
     return buildAnchor(seedV.map(v => [v, 1]), prof);
   }
 
+  // A selected part of a verse becomes an anchor at that verse: the source
+  // verse seeds the walk, while the chosen words shape its relevance profile.
+  function phraseSeedTerms(phrase) {
+    return [...new Set((String(phrase || '').toLowerCase().match(/[a-z]+/g) || [])
+      .filter(w => w.length > 1 && !STOP.has(w))
+      .map(stem))];
+  }
+
+  function phraseProfile(phrase) {
+    if (!IDX) buildIndex();
+    const prof = new Map();
+    for (const t of phraseSeedTerms(phrase)) {
+      const tid = IDX.ids.get(t);
+      if (tid !== undefined) prof.set(tid, Math.max(prof.get(tid) || 0, 3));
+      if (t.length >= 5) {
+        let n = 0;
+        for (const [s, id] of IDX.ids) {
+          if (id !== tid && s.length <= t.length + 2 && s.startsWith(t)) {
+            prof.set(id, Math.max(prof.get(id) || 0, 0.6));
+            if (++n >= 12) break;
+          }
+        }
+      }
+    }
+    return prof;
+  }
+
+  function anchorFromPhrase(phrase, verse) {
+    if (!IDX) buildIndex();
+    const prof = phraseProfile(phrase);
+    if (!prof.size) return anchorFromRef(verse, 1, false);
+    return buildAnchor([[verse, 1]], prof);
+  }
+
   /* ---------- Compound Seeds ---------- */
   // A compound seed joins two or more expressions with + or ;. Every part is
   // equal-weight, and the walk is hard-constrained to verses that belong to at
@@ -1010,7 +1044,7 @@
     const label = VP ? VP.label : refOf(cur.i, cur.n);
     await chooseBible('kjv');
     $('seedNote').textContent = 'King James Version selected for ' + label + '. Choose a word to study its root.';
-    const first = document.querySelector('#vpText .vpword');
+    const first = document.querySelector('#vpText .vps-word, #vpText .vpword');
     if (first) first.focus();
     else $('vpWholeVerse').focus();
   }
@@ -2197,6 +2231,14 @@
   let VP = null;        // previewed reference { i, n, label }
   let lastRoot = null;  // last verse-word picker context { v, word }
 
+  // Select-part mode is scoped to the reference preview only. The live listening
+  // stage deliberately keeps playback controls and never shows this prompt.
+  let vpSelecting = false;
+  let vpSel = { anchor: null, focus: null, done: false };
+  let vpTokens = [];
+  let vpDrag = null;
+  let vpSuppressClick = false;
+
   function clearPickerContext() {
     const box = $('words');
     box.hidden = true;
@@ -2288,6 +2330,8 @@
     THEME = null;
     if (A_SPEC && A_SPEC.type === 'ref' && Number.isInteger(A_SPEC.i)) {
       A = anchorFromRef(A_SPEC.i, A_SPEC.n || 1, !!A_SPEC.whole);
+    } else if (A_SPEC && A_SPEC.type === 'phrase' && typeof A_SPEC.q === 'string' && Number.isInteger(A_SPEC.i)) {
+      A = anchorFromPhrase(A_SPEC.q, A_SPEC.i);
     } else if (A_SPEC && A_SPEC.type === 'topic' && typeof A_SPEC.q === 'string') {
       const res = searchTopic(A_SPEC.q);
       A = anchorFromTopic(res);
@@ -2378,6 +2422,9 @@
     if (!grey && A_SPEC && A_SPEC.type === 'topic') {
       try { grey = searchTopic(A_SPEC.q).ids; } catch (e) { grey = null; }
     }
+    if (!grey && A_SPEC && A_SPEC.type === 'phrase') {
+      try { grey = Array.from(topicHitVerses(A_SPEC.q)); } catch (e) { grey = null; }
+    }
     updateCatGrey(grey);
 
     VP = null;
@@ -2409,10 +2456,51 @@
 
   function showVersePreview(r) {
     VP = r;
+    vpSelecting = false;
+    vpSel = { anchor: null, focus: null, done: false };
+    vpTokens = [];
+    vpDrag = null;
+    vpSuppressClick = false;
     const box = $('versePreview');
     box.hidden = false;
     $('vpRef').textContent = r.label;
     $('vpWholeVerse').textContent = r.n > 1 ? 'Use this passage as seed' : 'Use this verse as seed';
+    renderVpPreviewText();
+    syncVpSelectUi();
+  }
+
+  function vpPhrase(raw) {
+    return String(raw || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '');
+  }
+
+  function vpShortPhrase(s, max) {
+    return s.length > max ? s.slice(0, max - 1).replace(/\s+$/, '') + '…' : s;
+  }
+
+  function vpSelectedRange() {
+    if (!vpTokens.length || vpSel.anchor == null || vpSel.focus == null) return null;
+    const from = Math.min(vpSel.anchor, vpSel.focus);
+    const to = Math.max(vpSel.anchor, vpSel.focus);
+    if (from < 0 || to >= vpTokens.length) return null;
+    return { from, to };
+  }
+
+  function vpSelectedPhrase() {
+    const range = vpSelectedRange();
+    if (!range) return '';
+    return vpPhrase(vpTokens.slice(range.from, range.to + 1).map(t => t.text).join(' '));
+  }
+
+  function vpPhraseHasTerms(phrase) {
+    return phraseSeedTerms(phrase).length > 0;
+  }
+
+  function renderVpPreviewText() {
+    if (!VP) return;
+    const r = VP;
     const plain = BIBLE === 'bsb';
     const hint = $('vpHint');
     hint.hidden = !plain;
@@ -2422,12 +2510,28 @@
         : 'Root words are available in the King James Version.';
     }
     let h = '';
+    const tokens = [];
     for (let k = 0; k < r.n; k++) {
       const v = r.i + k;
       if (r.n > 1) h += '<span class="vpv">' + i2v(v) + '</span>';
       const t = VTEXT[v];
       if (!t) {
         h += '<span class="omitted">Not included in the Berean Standard Bible.</span> ';
+        continue;
+      }
+      if (vpSelecting) {
+        // In selection mode every word is a selectable token, including stop
+        // words, so a phrase can cross punctuation and verse boundaries.
+        for (const part of t.split(/(\s+)/)) {
+          if (!part) continue;
+          if (/^\s+$/.test(part)) { h += part; continue; }
+          if (!/[A-Za-z0-9]/.test(part)) { h += esc(part); continue; }
+          const ki = tokens.length;
+          tokens.push({ text: part, v });
+          h += '<button class="vps-word" type="button" data-k="' + ki + '" data-v="' + v +
+            '" aria-pressed="false" title="Select this word">' + esc(part) + '</button>';
+        }
+        h += ' ';
         continue;
       }
       if (plain) {
@@ -2441,7 +2545,97 @@
         h += '<button class="vpword" type="button" data-v="' + v + '" data-w="' + esc(w) + '" title="Seed the journey with this word">' + esc(w) + '</button> ';
       }
     }
+    vpTokens = tokens;
     $('vpText').innerHTML = h;
+    syncVpSelection();
+  }
+
+  function syncVpSelectUi() {
+    const prompt = $('vpSelectPrompt');
+    const toggle = $('vpSelectToggle');
+    if (!prompt || !toggle) return;
+    prompt.hidden = vpSelecting;
+    toggle.hidden = vpSelecting;
+    $('vpSelectTools').hidden = !vpSelecting;
+    $('vpSelectHint').hidden = !vpSelecting;
+    $('vpSelectConfirm').hidden = !vpSelecting;
+    toggle.setAttribute('aria-expanded', vpSelecting ? 'true' : 'false');
+    $('vpText').classList.toggle('is-selecting', vpSelecting);
+    if (VP) {
+      prompt.textContent = VP.n > 1
+        ? 'Would you like to select part of this passage?'
+        : 'Would you like to select part of this verse?';
+    }
+    if (vpSelecting) syncVpSelection();
+  }
+
+  function syncVpSelection() {
+    const range = vpSelectedRange();
+    document.querySelectorAll('#vpText .vps-word').forEach(el => {
+      const k = +el.dataset.k;
+      const on = !!range && k >= range.from && k <= range.to;
+      el.classList.toggle('is-selected', on);
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const phrase = vpSelectedPhrase();
+    const usable = !!phrase && vpPhraseHasTerms(phrase);
+    const btn = $('vpUseSelection');
+    if (btn) {
+      btn.disabled = !usable;
+      btn.textContent = usable
+        ? 'Use “' + vpShortPhrase(phrase, 54) + '” as seed'
+        : 'Use selected part as seed';
+    }
+    $('vpSelectPreview').textContent = phrase ? '“' + phrase + '”' : 'Select a word or phrase.';
+  }
+
+  function startVpSelect() {
+    if (!VP) return;
+    if (!$('words').hidden) clearPickerContext();
+    vpSelecting = true;
+    vpSel = { anchor: null, focus: null, done: false };
+    vpDrag = null;
+    vpSuppressClick = false;
+    renderVpPreviewText();
+    syncVpSelectUi();
+    const box = $('versePreview');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const first = document.querySelector('#vpText .vps-word');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function cancelVpSelect(focusToggle) {
+    vpSelecting = false;
+    vpSel = { anchor: null, focus: null, done: false };
+    vpTokens = [];
+    vpDrag = null;
+    vpSuppressClick = false;
+    renderVpPreviewText();
+    syncVpSelectUi();
+    if (focusToggle !== false) $('vpSelectToggle').focus();
+  }
+
+  function clearVpSelection() {
+    vpSel = { anchor: null, focus: null, done: false };
+    syncVpSelection();
+  }
+
+  function vpTapToken(k, extend) {
+    if (!vpSelecting || !Number.isInteger(k)) return;
+    if (vpSel.anchor == null || (vpSel.done && !extend)) {
+      vpSel = { anchor: k, focus: k, done: false };
+    } else {
+      vpSel.focus = k;
+      vpSel.done = true;
+    }
+    syncVpSelection();
+  }
+
+  function useVpSelection() {
+    const phrase = vpSelectedPhrase();
+    const range = vpSelectedRange();
+    if (!range || !phrase || !vpPhraseHasTerms(phrase)) return;
+    startPhraseSeed(phrase, vpTokens[range.from].v);
   }
 
   // Which Strong's words occur in verse v (inverse of SW.o, via cached occurrence lists)
@@ -2535,6 +2729,35 @@
     go(step);
   }
 
+  // Phrase seeds bypass start(): selected Scripture can contain + or ;, and the
+  // walk must anchor at the source verse instead of being parsed as a search.
+  function startPhraseSeed(rawPhrase, fromVerse) {
+    const phrase = vpPhrase(rawPhrase);
+    const terms = phraseSeedTerms(phrase);
+    if (!phrase || !terms.length) return false;
+    const hasVerse = Number.isInteger(fromVerse) && fromVerse >= 0 && fromVerse < TEXT.length;
+    const res = searchTopic(phrase);
+    if (!hasVerse && !res.ids.length) return false;
+    const startVerse = hasVerse ? fromVerse : res.ids[0];
+    const prof = phraseProfile(phrase);
+    const anchor = prof.size ? buildAnchor([[startVerse, 1]], prof) : anchorFromRef(startVerse, 1, false);
+    const hits = Array.from(topicHitVerses(phrase));
+    closeReferenceBrowser(false);
+    clearPickerContext();
+    $('versePreview').hidden = true;
+    vpSelecting = false;
+    vpSel = { anchor: null, focus: null, done: false };
+    vpTokens = [];
+    vpDrag = null;
+    $('q').value = phrase;
+    setAnchor(anchor, { type: 'phrase', q: phrase, i: startVerse });
+    updateCatGrey(hits.length ? hits : null);
+    $('seedNote').textContent = 'Starting at ' + refOf(startVerse) + ' and staying close to “' + phrase + '”' +
+      scopeSuffix() + (prof.size ? '.' : '. No King James match for that wording, so the verse itself sets the focus.');
+    go({ i: startVerse, n: 1, via: 'seed' });
+    return true;
+  }
+
   function start(q) {
     q = q.trim();
     if (!q) return;
@@ -2569,7 +2792,7 @@
         ? (stepIsOmitted(r)
           ? 'This verse is not included in the Berean Standard Bible.'
           : 'Berean Standard Bible preview.')
-        : 'Choose a word below to seed the journey with, or use the whole verse.';
+        : 'Choose a word below, select part of the verse, or use the whole verse.';
       return;
     }
     const hint = seedKindHint(q);
@@ -2662,6 +2885,9 @@
 
   $('vpWholeVerse').addEventListener('click', () => {
     if (!VP) return;
+    vpSelecting = false;
+    vpSel = { anchor: null, focus: null, done: false };
+    vpTokens = [];
     setAnchor(anchorFromRef(VP.i, VP.n, false), { type: 'ref', i: VP.i, n: VP.n, whole: false });
     $('versePreview').hidden = true;
     clearPickerContext();
@@ -2669,10 +2895,88 @@
     go({ i: VP.i, n: VP.n, via: 'seed' });
   });
 
-  $('vpText').addEventListener('click', e => {
+  const vpTextEl = $('vpText');
+
+  function vpTokenAtPoint(x, y) {
+    const el = document.elementFromPoint(x, y);
+    const token = el && el.closest('#vpText .vps-word');
+    return token ? +token.dataset.k : null;
+  }
+
+  vpTextEl.addEventListener('pointerdown', e => {
+    if (!vpSelecting) return;
+    const token = e.target.closest('.vps-word');
+    if (!token) return;
+    vpSuppressClick = false;
+    vpDrag = {
+      id: e.pointerId,
+      start: +token.dataset.k,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      moved: false
+    };
+  });
+
+  vpTextEl.addEventListener('pointermove', e => {
+    const d = vpDrag;
+    if (!vpSelecting || !d || e.pointerId !== d.id) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.active) {
+      // Touch waits for clear horizontal intent so a vertical swipe still
+      // scrolls; a mouse can drag across wrapped lines in any direction.
+      const horizontal = Math.abs(dx) >= 8 && Math.abs(dx) >= Math.abs(dy);
+      const mouseDrag = e.pointerType === 'mouse' && Math.hypot(dx, dy) >= 8;
+      if (!horizontal && !mouseDrag) return;
+      d.active = true;
+      d.moved = true;
+      vpSel = { anchor: d.start, focus: d.start, done: false };
+      try { vpTextEl.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    const k = vpTokenAtPoint(e.clientX, e.clientY);
+    if (k != null) {
+      vpSel.focus = k;
+      vpSel.done = true;
+      syncVpSelection();
+    }
+    if (e.cancelable) e.preventDefault();
+  });
+
+  function endVpDrag(e) {
+    const d = vpDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (d.moved) {
+      vpSuppressClick = true;
+      setTimeout(() => { vpSuppressClick = false; }, 180);
+    }
+    vpDrag = null;
+    try { vpTextEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+
+  vpTextEl.addEventListener('pointerup', endVpDrag);
+  vpTextEl.addEventListener('pointercancel', endVpDrag);
+
+  vpTextEl.addEventListener('click', e => {
+    if (vpSelecting) {
+      const token = e.target.closest('.vps-word');
+      if (!token) return;
+      if (vpSuppressClick) { vpSuppressClick = false; return; }
+      vpTapToken(+token.dataset.k, e.shiftKey);
+      return;
+    }
     const b = e.target.closest('.vpword');
     if (!b) return;
     renderRootPicker(+b.dataset.v, b.dataset.w);
+  });
+
+  $('vpSelectToggle').addEventListener('click', startVpSelect);
+  $('vpSelectClear').addEventListener('click', clearVpSelection);
+  $('vpSelectCancel').addEventListener('click', () => cancelVpSelect(true));
+  $('vpUseSelection').addEventListener('click', useVpSelection);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !vpSelecting) return;
+    e.preventDefault();
+    cancelVpSelect(true);
   });
 
   // ---------- Inline Bible browser ----------
@@ -3108,14 +3412,20 @@
       const params = new URLSearchParams(window.location.search);
       const word = params.get('word');
       const words = params.get('words');
+      const phrase = params.get('phrase');
       const from = parseInt(params.get('from'), 10);
       const fromVerse = Number.isFinite(from) ? from : null;
-      if (words) {
-        const ids = words.split(',').map(id => id.trim().toUpperCase()).filter(id => /^[HG]\d+$/.test(id));
-        const label = params.get('label') || '';
-        if (ids.length) started = startWordList(ids, label, fromVerse);
-      } else if (word && /^[HG]\d+$/.test(word.trim().toUpperCase())) {
-        started = startWord(word.trim().toUpperCase(), fromVerse);
+      if (phrase) {
+        started = startPhraseSeed(phrase, fromVerse);
+      }
+      if (!started) {
+        if (words) {
+          const ids = words.split(',').map(id => id.trim().toUpperCase()).filter(id => /^[HG]\d+$/.test(id));
+          const label = params.get('label') || '';
+          if (ids.length) started = startWordList(ids, label, fromVerse);
+        } else if (word && /^[HG]\d+$/.test(word.trim().toUpperCase())) {
+          started = startWord(word.trim().toUpperCase(), fromVerse);
+        }
       }
     } catch (e) {}
     if (!started) {
