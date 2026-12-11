@@ -1011,7 +1011,12 @@
     const sel = $('bible');
     if (sel && sel.value !== BIBLE) sel.value = BIBLE;
     const tag = $('versionTag');
-    if (tag) tag.textContent = BIBLES[BIBLE].short;
+    if (tag) {
+      tag.textContent = BIBLES[BIBLE].short;
+      const next = BIBLE === 'kjv' ? 'bsb' : 'kjv';
+      tag.title = 'Switch to ' + BIBLES[next].name + ' (' + BIBLES[next].short + ')';
+      tag.setAttribute('aria-label', 'Bible version: ' + BIBLES[BIBLE].name + '. Switch to ' + BIBLES[next].name + '.');
+    }
     document.documentElement.dataset.bible = BIBLE;
     updateFloatMeta();
     syncBrowserVersion();
@@ -3302,6 +3307,15 @@
   $('bible').addEventListener('change', e => {
     chooseBible(e.target.value);
   });
+
+  // The stage's version pill toggles translations in place so listeners do not
+  // have to scroll back up to the walk setup.
+  const versionTag = $('versionTag');
+  if (versionTag) {
+    versionTag.addEventListener('click', () => {
+      chooseBible(BIBLE === 'kjv' ? 'bsb' : 'kjv');
+    });
+  }
 
   // ↺ Reset — clear the whole scope filter: back to All, every chip re-enabled,
   // and also clear any open root-word picker so the journey starts clean.

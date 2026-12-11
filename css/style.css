@@ -678,10 +678,23 @@ input[type="text"]::placeholder {
   font: 500 0.66rem var(--f-mono);
   letter-spacing: 0.06em;
   color: var(--muted);
+  background: none;
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 1px 7px;
+  line-height: 1.5;
   align-self: center;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.version-tag:hover {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+
+.version-tag:active {
+  background: var(--accent-soft);
 }
 
 .omitted {
