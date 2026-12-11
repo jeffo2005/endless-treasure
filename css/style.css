@@ -662,8 +662,10 @@ input[type="text"]::placeholder {
 
 .refrow-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 4px 10px;
 }
 
 .ref {
@@ -698,7 +700,7 @@ input[type="text"]::placeholder {
   border-radius: 4px;
   color: var(--muted);
   font: 400 0.78rem var(--f-mono);
-  padding: 2px 6px;
+  padding: 3px 7px;
   cursor: pointer;
 }
 

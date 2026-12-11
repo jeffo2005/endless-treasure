@@ -2834,6 +2834,51 @@
     cur = step;
   }
 
+  // Clipboard writes can fail outside a secure context or when the browser
+  // denies permission, so fall back to the older selection-based copy.
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(() => legacyCopyText(text));
+    }
+    return legacyCopyText(text);
+  }
+
+  function legacyCopyText(text) {
+    return new Promise((resolve, reject) => {
+      const prevFocus = document.activeElement;
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.top = '-1000px';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      area.setSelectionRange(0, area.value.length);
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(area);
+      if (prevFocus && typeof prevFocus.focus === 'function') {
+        try { prevFocus.focus({ preventScroll: true }); } catch (e) {}
+      }
+      if (ok) resolve();
+      else reject(new Error('Copy failed'));
+    });
+  }
+
+  const copyFlashTimers = new WeakMap();
+  function flashCopyButton(btn, message) {
+    if (!btn) return;
+    if (!btn.dataset.copyLabel) btn.dataset.copyLabel = btn.textContent;
+    btn.textContent = message;
+    clearTimeout(copyFlashTimers.get(btn));
+    copyFlashTimers.set(btn, setTimeout(() => {
+      btn.textContent = btn.dataset.copyLabel || btn.textContent;
+      delete btn.dataset.copyLabel;
+      copyFlashTimers.delete(btn);
+    }, 1500));
+  }
+
   function copyCurrentVerse() {
     const ref = refOf(cur.i, cur.n);
     let text = '';
@@ -2843,14 +2888,26 @@
         (t || (BIBLE === 'bsb' ? '[not included in the BSB]' : '')) + ' ';
     }
     const clipText = ref + ' (' + BIBLES[BIBLE].short + ') — ' + text.trim();
-    navigator.clipboard.writeText(clipText).then(() => {
-      const btn = $('copyVerseBtn');
-      if (btn) {
-        const orig = btn.textContent;
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = orig; }, 1500);
-      }
-    }).catch(() => {});
+    copyText(clipText)
+      .then(() => flashCopyButton($('copyVerseBtn'), 'Copied!'))
+      .catch(() => flashCopyButton($('copyVerseBtn'), 'Copy failed'));
+  }
+
+  // Copy the current reference for use in another Bible app, and place the
+  // same reference in the seed box so it can be walked without retyping.
+  function copyCurrentReference() {
+    const ref = refOf(cur.i, cur.n).replace(/[–—]/g, '-');
+    copyText(ref)
+      .then(() => flashCopyButton($('copyReferenceBtn'), 'Copied + ready'))
+      .catch(() => flashCopyButton($('copyReferenceBtn'), 'Placed in seed'));
+    // The legacy copy path temporarily moves focus, so restore the seed box
+    // afterwards; modern clipboard writes do not affect focus.
+    const q = $('q');
+    if (q) {
+      q.value = ref;
+      q.focus();
+      q.select();
+    }
   }
 
   /* ---------- Theme Management ---------- */
@@ -3289,6 +3346,8 @@
 
   const copyBtn = $('copyVerseBtn');
   if (copyBtn) copyBtn.addEventListener('click', copyCurrentVerse);
+  const copyRefBtn = $('copyReferenceBtn');
+  if (copyRefBtn) copyRefBtn.addEventListener('click', copyCurrentReference);
 
   const themeBtn = $('themeToggle');
   if (themeBtn) themeBtn.addEventListener('click', cycleTheme);
