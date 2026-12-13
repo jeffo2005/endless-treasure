@@ -1022,9 +1022,32 @@
     return window.G.chap.findIndex(function (ch) { return ch[0] === book && ch[1] === chapter; });
   }
 
-  function refreshRootBrowserSummary() {
-    var book = +refBook.value, chapter = +refChapter.value, from = +refFrom.value, to = +refTo.value;
+  function refreshRootBrowserSummary(from, to) {
+    var book = +refBook.value, chapter = +refChapter.value;
+    if (from == null) from = +refFrom.value;
+    if (to == null) to = +refTo.value;
     $('referenceSummary').textContent = window.G.books[book] + ' ' + chapter + ':' + from + (to > from ? '–' + to : '') + ' · ' + (to - from + 1) + ((to - from) === 0 ? ' verse' : ' verses');
+  }
+
+  // Update the highlighted range without rebuilding the chapter list. This runs
+  // on every drag move so the selection can follow the finger cheaply.
+  function paintRootBrowserRange(from, to) {
+    var box = $('bibleVerses');
+    if (!box) return;
+    var buttons = box.querySelectorAll('.bb-verse');
+    for (var i = 0; i < buttons.length; i++) {
+      var v = +buttons[i].dataset.v;
+      var inRange = v >= from && v <= to;
+      buttons[i].classList.toggle('is-range', inRange);
+      buttons[i].setAttribute('aria-pressed', String(inRange));
+    }
+    refreshRootBrowserSummary(from, to);
+  }
+
+  function browserVerseAtPoint(x, y) {
+    var el = document.elementFromPoint(x, y);
+    var button = el && el.closest('#bibleVerses .bb-verse');
+    return button ? +button.dataset.v : null;
   }
 
   function renderRootChapter() {
@@ -1037,7 +1060,7 @@
     for (var v = 1; v <= ch[2]; v++) {
       var text = texts[start + v - 1];
       var selectedRange = v >= from && v <= to;
-      html += '<button class="bb-verse' + (selectedRange ? ' is-range' : '') + '" type="button" data-v="' + v + '" aria-pressed="' + selectedRange + '">' +
+      html += '<button class="bb-verse' + (selectedRange ? ' is-range' : '') + '" type="button" data-v="' + v + '" aria-pressed="' + selectedRange + '" title="Select verse ' + v + '; drag or Shift-click to extend the range">' +
         '<span class="bb-vnum">' + v + '</span><span class="bb-vtext">' + (text ? esc(text) : '<span class="omitted">Not included in the Berean Standard Bible.</span>') + '</span></button>';
     }
     $('bibleVerses').innerHTML = html;
@@ -1117,11 +1140,107 @@
   $('closeReference').addEventListener('click', function () { bibleBrowser.hidden = true; browseBibleButton.setAttribute('aria-expanded', 'false'); });
   $('cancelReference').addEventListener('click', function () { bibleBrowser.hidden = true; browseBibleButton.setAttribute('aria-expanded', 'false'); });
   $('useReference').addEventListener('click', useRootBrowserSelection);
+  var bibleVersesEl = $('bibleVerses');
+  var browserDrag = null, browserSuppressClick = false, browserHoldTimer = 0;
+
+  function clearBrowserHold() {
+    if (browserHoldTimer) { clearTimeout(browserHoldTimer); browserHoldTimer = 0; }
+  }
+
+  function beginBrowserDrag(d, pointerId) {
+    if (d.active) return;
+    d.active = true;
+    try { bibleVersesEl.setPointerCapture(pointerId); } catch (err) {}
+    paintRootBrowserRange(d.anchor, d.anchor);
+  }
+
+  bibleVersesEl.addEventListener('pointerdown', function (e) {
+    var b = e.target.closest('.bb-verse');
+    if (!b || browserDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    browserDrag = {
+      id: e.pointerId,
+      anchor: +b.dataset.v,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      aborted: false,
+      focus: +b.dataset.v
+    };
+    // A long-press on touch arms range selection so dragging vertically
+    // follows the finger; a quick vertical swipe still scrolls the chapter.
+    if (e.pointerType !== 'mouse') {
+      var d = browserDrag;
+      browserHoldTimer = setTimeout(function () {
+        browserHoldTimer = 0;
+        if (browserDrag === d && !d.aborted) beginBrowserDrag(d, d.id);
+      }, 280);
+    }
+  });
+
+  bibleVersesEl.addEventListener('pointermove', function (e) {
+    var d = browserDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (d.aborted) return;
+    var dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.active) {
+      // A clear horizontal drag starts selection at once (mirroring the
+      // "Select part" gesture); a mouse can drag in any direction.
+      var horizontal = Math.abs(dx) >= 8 && Math.abs(dx) >= Math.abs(dy);
+      var mouseDrag = e.pointerType === 'mouse' && Math.hypot(dx, dy) >= 8;
+      if (horizontal || mouseDrag) {
+        clearBrowserHold();
+        beginBrowserDrag(d, e.pointerId);
+      } else {
+        if (Math.hypot(dx, dy) >= 8) {
+          // The finger is swiping, not holding; let the chapter scroll.
+          d.aborted = true;
+          clearBrowserHold();
+        }
+        return;
+      }
+    }
+    var v = browserVerseAtPoint(e.clientX, e.clientY);
+    if (v != null) {
+      d.focus = v;
+      paintRootBrowserRange(Math.min(d.anchor, v), Math.max(d.anchor, v));
+    }
+    if (e.cancelable) e.preventDefault();
+  });
+
+  // Once a long-press has armed selection, keep the chapter from scrolling so
+  // the drag moves the range instead.
+  bibleVersesEl.addEventListener('touchmove', function (e) {
+    if (browserDrag && browserDrag.active && e.cancelable) e.preventDefault();
+  }, { passive: false });
+
+  bibleVersesEl.addEventListener('contextmenu', function (e) {
+    if (browserDrag && browserDrag.active) e.preventDefault();
+  });
+
+  function endBrowserDrag(e) {
+    var d = browserDrag;
+    if (!d || e.pointerId !== d.id) return;
+    clearBrowserHold();
+    if (d.active) {
+      browserSuppressClick = true;
+      setTimeout(function () { browserSuppressClick = false; }, 180);
+      var at = browserVerseAtPoint(e.clientX, e.clientY);
+      var v = at == null ? d.focus : at;
+      refreshRootBrowserRange(Math.min(d.anchor, v), Math.max(d.anchor, v));
+    }
+    browserDrag = null;
+    try { bibleVersesEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+
+  bibleVersesEl.addEventListener('pointerup', endBrowserDrag);
+  bibleVersesEl.addEventListener('pointercancel', endBrowserDrag);
+
   bibleBrowser.addEventListener('click', function (e) {
     var ver = e.target.closest('.bb-ver');
     if (ver) setRootBible(ver.dataset.version);
     var verse = e.target.closest('.bb-verse');
     if (verse) {
+      if (browserSuppressClick) { browserSuppressClick = false; return; }
       var v = +verse.dataset.v;
       refreshRootBrowserRange(e.shiftKey ? Math.min(browserRangeAnchor, v) : v, e.shiftKey ? Math.max(browserRangeAnchor, v) : v);
     }
@@ -1129,7 +1248,7 @@
   refBook.addEventListener('change', function () { refreshRootBrowserChapter(+refBook.value, 1); });
   refChapter.addEventListener('change', function () { refreshRootBrowserRange(1, 1); });
   refFrom.addEventListener('change', function () { refreshRootBrowserRange(+refFrom.value, +refTo.value); });
-  refTo.addEventListener('change', refreshRootBrowserSummary);
+  refTo.addEventListener('change', function () { refreshRootBrowserSummary(); });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && !bibleBrowser.hidden) {
       bibleBrowser.hidden = true;

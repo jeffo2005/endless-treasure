@@ -2898,21 +2898,12 @@
       .catch(() => flashCopyButton($('copyVerseBtn'), 'Copy failed'));
   }
 
-  // Copy the current reference for use in another Bible app, and place the
-  // same reference in the seed box so it can be walked without retyping.
+  // Copy the current reference for use in another Bible app.
   function copyCurrentReference() {
     const ref = refOf(cur.i, cur.n).replace(/[–—]/g, '-');
     copyText(ref)
-      .then(() => flashCopyButton($('copyReferenceBtn'), 'Copied + ready'))
-      .catch(() => flashCopyButton($('copyReferenceBtn'), 'Placed in seed'));
-    // The legacy copy path temporarily moves focus, so restore the seed box
-    // afterwards; modern clipboard writes do not affect focus.
-    const q = $('q');
-    if (q) {
-      q.value = ref;
-      q.focus();
-      q.select();
-    }
+      .then(() => flashCopyButton($('copyReferenceBtn'), 'Copied!'))
+      .catch(() => flashCopyButton($('copyReferenceBtn'), 'Copy failed'));
   }
 
   /* ---------- Theme Management ---------- */
@@ -3072,12 +3063,31 @@
     });
   }
 
-  function refreshReferenceSummary() {
+  function refreshReferenceSummary(from = +refFrom.value, to = +refTo.value) {
     const book = +refBook.value, chapter = +refChapter.value;
-    const from = +refFrom.value, to = +refTo.value;
     const count = to - from + 1;
     $('referenceSummary').textContent = BOOKS[book] + ' ' + chapter + ':' + from +
       (to > from ? '–' + to : '') + ' · ' + count + (count === 1 ? ' verse' : ' verses');
+  }
+
+  // Update the highlighted range without rebuilding the chapter list. This runs
+  // on every drag move so the selection can follow the finger cheaply.
+  function paintReferenceRange(from, to) {
+    const box = $('bibleVerses');
+    if (!box) return;
+    box.querySelectorAll('.bb-verse').forEach(b => {
+      const v = +b.dataset.v;
+      const inRange = v >= from && v <= to;
+      b.classList.toggle('is-range', inRange);
+      b.setAttribute('aria-pressed', String(inRange));
+    });
+    refreshReferenceSummary(from, to);
+  }
+
+  function verseAtPoint(x, y) {
+    const el = document.elementFromPoint(x, y);
+    const button = el && el.closest('#bibleVerses .bb-verse');
+    return button ? +button.dataset.v : null;
   }
 
   function renderChapterVerses() {
@@ -3092,7 +3102,7 @@
       const t = VTEXT[start + v - 1];
       const inRange = v >= from && v <= to;
       html += '<button class="bb-verse' + (inRange ? ' is-range' : '') + '" type="button" data-v="' + v +
-        '" aria-pressed="' + inRange + '" title="Select verse ' + v + '; Shift-click to extend the range">' +
+        '" aria-pressed="' + inRange + '" title="Select verse ' + v + '; drag or Shift-click to extend the range">' +
         '<span class="bb-vnum">' + v + '</span>' +
         '<span class="bb-vtext">' + (t ? esc(t) : '<span class="omitted">Not included in the Berean Standard Bible.</span>') + '</span>' +
         '</button>';
@@ -3172,7 +3182,103 @@
     const ver = e.target.closest('.bb-ver');
     if (ver) chooseBible(ver.dataset.version);
   });
-  $('bibleVerses').addEventListener('click', e => {
+  const bibleVersesEl = $('bibleVerses');
+  let bbDrag = null, bbSuppressClick = false, bbHoldTimer = 0;
+
+  function clearBbHold() {
+    if (bbHoldTimer) { clearTimeout(bbHoldTimer); bbHoldTimer = 0; }
+  }
+
+  function beginBbDrag(d, pointerId) {
+    if (d.active) return;
+    d.active = true;
+    try { bibleVersesEl.setPointerCapture(pointerId); } catch (err) {}
+    paintReferenceRange(d.anchor, d.anchor);
+  }
+
+  bibleVersesEl.addEventListener('pointerdown', e => {
+    const b = e.target.closest('.bb-verse');
+    if (!b || bbDrag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    bbDrag = {
+      id: e.pointerId,
+      anchor: +b.dataset.v,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+      aborted: false,
+      focus: +b.dataset.v
+    };
+    // A long-press on touch arms range selection so dragging vertically
+    // follows the finger; a quick vertical swipe still scrolls the chapter.
+    if (e.pointerType !== 'mouse') {
+      const d = bbDrag;
+      bbHoldTimer = setTimeout(() => {
+        bbHoldTimer = 0;
+        if (bbDrag === d && !d.aborted) beginBbDrag(d, d.id);
+      }, 280);
+    }
+  });
+
+  bibleVersesEl.addEventListener('pointermove', e => {
+    const d = bbDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (d.aborted) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.active) {
+      // A clear horizontal drag starts selection at once (mirroring the
+      // "Select part" gesture); a mouse can drag in any direction.
+      const horizontal = Math.abs(dx) >= 8 && Math.abs(dx) >= Math.abs(dy);
+      const mouseDrag = e.pointerType === 'mouse' && Math.hypot(dx, dy) >= 8;
+      if (horizontal || mouseDrag) {
+        clearBbHold();
+        beginBbDrag(d, e.pointerId);
+      } else {
+        if (Math.hypot(dx, dy) >= 8) {
+          // The finger is swiping, not holding; let the chapter scroll.
+          d.aborted = true;
+          clearBbHold();
+        }
+        return;
+      }
+    }
+    const v = verseAtPoint(e.clientX, e.clientY);
+    if (v != null) {
+      d.focus = v;
+      paintReferenceRange(Math.min(d.anchor, v), Math.max(d.anchor, v));
+    }
+    if (e.cancelable) e.preventDefault();
+  });
+
+  // Once a long-press has armed selection, keep the chapter from scrolling so
+  // the drag moves the range instead.
+  bibleVersesEl.addEventListener('touchmove', e => {
+    if (bbDrag && bbDrag.active && e.cancelable) e.preventDefault();
+  }, { passive: false });
+
+  bibleVersesEl.addEventListener('contextmenu', e => {
+    if (bbDrag && bbDrag.active) e.preventDefault();
+  });
+
+  function endBbDrag(e) {
+    const d = bbDrag;
+    if (!d || e.pointerId !== d.id) return;
+    clearBbHold();
+    if (d.active) {
+      bbSuppressClick = true;
+      setTimeout(() => { bbSuppressClick = false; }, 180);
+      const at = verseAtPoint(e.clientX, e.clientY);
+      const v = at != null ? at : d.focus;
+      refreshReferenceVerses(Math.min(d.anchor, v), Math.max(d.anchor, v));
+    }
+    bbDrag = null;
+    try { bibleVersesEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  }
+
+  bibleVersesEl.addEventListener('pointerup', endBbDrag);
+  bibleVersesEl.addEventListener('pointercancel', endBbDrag);
+
+  bibleVersesEl.addEventListener('click', e => {
+    if (bbSuppressClick) { bbSuppressClick = false; return; }
     const b = e.target.closest('.bb-verse');
     if (!b) return;
     const v = +b.dataset.v;
