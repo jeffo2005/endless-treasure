@@ -143,7 +143,7 @@ function word(id) {
     id,
     lemma: clean(d[0], 60),
     translit: clean(d[1], 60),
-    gloss: clean(glossOf(d[2], d[3]), 64),
+    gloss: glossOf(d[2], d[3]),
     pos: '',
     search: clean(d[3], 90),
     verses: verses.get(id)
@@ -337,7 +337,7 @@ for (const fam of grkFamilies) {
 const hb = hebFamilies.map(f => [
   f.root,
   translitRoot(f.root),
-  clean(rootGloss(f.members), 48),
+  rootGloss(f.members),
   f.members.map(x => x.id),
   unionCount(f.members.filter(x => x.pos !== 'Proper name').map(x => x.id)),
   unionCount(f.members.map(x => x.id))

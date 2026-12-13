@@ -1478,10 +1478,7 @@ h2 {
 .wg {
   font-size: 0.82rem;
   color: var(--muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 footer {
