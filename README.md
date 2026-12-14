@@ -35,7 +35,7 @@ Endless Treasure is an interactive, continuous Scripture listening and non-linea
   - **"Path so far"**: History log of verses visited; click any past verse to re-anchor and continue from there.
 - **Hardware & Media Key Support**: Integrates with the `MediaSession` API (play/pause/skip via headphones or lock screen) and keyboard shortcuts.
 - **Light / Dark / Auto Theme**: Seamless support with custom theme switching.
-- **100% Offline / Portable**: All 31,102 verses and 13,905 Strong's entries are bundled locally. Zero external runtime dependencies.
+- **100% Offline / Portable**: All 31,102 verses and 13,905 Strong's entries are bundled locally. The core walk has zero external runtime dependencies; optional account sync (below) is off until configured.
 
 ---
 
@@ -91,6 +91,20 @@ Because the project is completely static, you can deploy it to any static hostin
 
 - **GitHub Pages**: Push this directory to a GitHub repository, go to **Settings > Pages**, and select the branch root.
 - **Netlify / Vercel / Cloudflare Pages**: Drag and drop this folder or connect your Git repository.
+
+---
+
+## Optional Account Sync
+
+Signing in is optional and the app remains fully local without it. To enable it:
+
+1. Create a Supabase project and run `supabase/schema.sql` in the SQL editor.
+2. Enable the **Email** provider under Authentication (disable "Confirm email" if you do not want to configure SMTP yet).
+3. Put the project URL and public anon key in `js/cloud-config.js`.
+
+When signed in, the current journey (verse, Path so far, search/filter state, translation) and settings (theme, voice, scope, dials) are synced across devices. Signing out leaves the local copy untouched. Auth requires an `http(s)` origin, so sign-in does not work when opening `index.html` directly from disk.
+
+To add timestamped walk history to an existing Supabase setup, run `supabase/history-migration.sql` in the SQL Editor. Starting a new seed archives the current walk automatically; past walks are listed in the account dialog, where they can be viewed (seed, dates, and verse excerpts) or resumed.
 
 ---
 

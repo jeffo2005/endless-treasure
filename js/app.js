@@ -972,6 +972,7 @@
 
   function store(k, v) {
     try { localStorage.setItem('et_' + k, v); } catch (e) {}
+    if (window.ETCloud) ETCloud.queueSetting(k, v);
   }
   function load(k) {
     try { return localStorage.getItem('et_' + k); } catch (e) { return null; }
@@ -1661,6 +1662,7 @@
   /* ---------- State & UI Rendering ---------- */
   let cur = { i: 0, n: 1, via: 'seed' }, running = false, token = 0, omittedStep = null;
   const trail = [];
+  let sessionStartedAt = null, sessionTitle = '';
   let PL = null;
   let A = null, A_SPEC = null, S = { step: 0, last: new Map() };
   let THEME = null;   // hard verse set for a compound seed (null = ordinary walk)
@@ -1951,6 +1953,7 @@
     $('verseText').innerHTML = h;
     renderNext();
     updateFloatMeta();
+    scheduleJourneySave();
   }
 
   function i2v(i) {
@@ -2132,6 +2135,7 @@
     const base = occOfMany(ids);
     const d = SW.d[id];
     const title = label || (ids.length > 1 ? d[0] + ' word family' : d[0] + ' (' + id + ')');
+    beginNewWalk(title);
     PL = { kind: 'word', id, ids, label: title, base, filt: null, list: base, pos: 0 };
     const rootLink = $('findRootLink');
     if (rootLink) rootLink.href = 'roots.html?word=' + encodeURIComponent(id);
@@ -2182,6 +2186,7 @@
         (BIBLE === 'bsb' ? ' Search uses King James wording, which may differ from the BSB.' : '');
       return;
     }
+    beginNewWalk(q);
     const inScope = CAT === 'all' ? null : base.filter(catOK);
     const label = '“' + q + '”';
     PL = {
@@ -2290,6 +2295,8 @@
       const box = $('words');
       const state = {
         v: 1,
+        startedAt: sessionStartedAt,
+        title: sessionTitle,
         cur: cur,
         trail: trail,
         S: { step: S.step, last: Array.from(S.last) },
@@ -2309,8 +2316,69 @@
         note: $('seedNote').innerHTML,
         q: $('q').value
       };
-      sessionStorage.setItem(JOURNEY_KEY, JSON.stringify(state));
+      // Keep the save immutable. In particular, archive-before-reset must not
+      // retain the live `trail` array, which beginNewWalk immediately clears.
+      const snapshot = JSON.parse(JSON.stringify(state));
+      sessionStorage.setItem(JOURNEY_KEY, JSON.stringify(snapshot));
+      if (window.ETCloud) ETCloud.queueJourney(snapshot);
+      return snapshot;
     } catch (e) {}
+    return null;
+  }
+
+  function beginNewWalk(title) {
+    const previous = saveJourneyState();
+    if (previous && sessionStartedAt && previous.trail && previous.trail.length && window.ETCloud) {
+      ETCloud.archiveWalk({
+        journey: previous,
+        title: sessionTitle || previous.title || refOf(previous.cur.i, previous.cur.n),
+        currentRef: refOf(previous.cur.i, previous.cur.n),
+        startedAt: sessionStartedAt
+      });
+    }
+    sessionStartedAt = new Date().toISOString();
+    sessionTitle = String(title || 'Scripture walk').trim().slice(0, 180);
+    trail.length = 0;
+    S = { step: 0, last: new Map() };
+    renderTrail();
+  }
+
+  // Save shortly after each change, not only on unload: pagehide is unreliable
+  // on mobile, and signed-in users expect their place to survive a closed tab.
+  let journeySaveTimer = 0;
+  function scheduleJourneySave() {
+    if (journeySaveTimer) clearTimeout(journeySaveTimer);
+    journeySaveTimer = setTimeout(() => {
+      journeySaveTimer = 0;
+      saveJourneyState();
+    }, 1000);
+  }
+
+  function collectSettings() {
+    const out = {};
+    for (const k of ['voice', 'cat', 'theme', 'jump', 'focus', 'rate', 'gap']) {
+      const v = load(k);
+      if (v !== null && v !== '') out[k] = v;
+    }
+    return out;
+  }
+
+  function applyCloudSettings(s) {
+    if (!s || typeof s !== 'object') return;
+    if (typeof s.theme === 'string') applyTheme(s.theme);
+    for (const id of ['jump', 'focus', 'rate', 'gap']) {
+      if (s[id] === undefined || s[id] === null) continue;
+      const el = $(id);
+      if (el && String(el.value) !== String(s[id])) {
+        el.value = s[id];
+        el.dispatchEvent(new Event('input'));
+      }
+    }
+    if (typeof s.voice === 'string' && s.voice) {
+      store('voice', s.voice);
+      loadVoices();
+    }
+    if (typeof s.cat === 'string') setCat(s.cat, true);
   }
 
   function readJourneyState() {
@@ -2325,6 +2393,10 @@
   async function restoreJourneyState(st) {
     const ct = savedStep(st.cur);
     if (!ct) return false;
+    sessionStartedAt = typeof st.startedAt === 'string' ? st.startedAt : new Date().toISOString();
+    sessionTitle = typeof st.title === 'string' && st.title ? st.title :
+      (st.anchor && (st.anchor.q || (Array.isArray(st.anchor.parts) ? st.anchor.parts.join(' + ') : ''))) ||
+      (st.pl && (st.pl.label || st.pl.query)) || refOf(ct.i, ct.n);
     if (st.bible === 'bsb') {
       try { await loadBSB(); } catch (e) { st.bible = 'kjv'; }
     }
@@ -2472,6 +2544,17 @@
     $('vpWholeVerse').textContent = r.n > 1 ? 'Use this passage as seed' : 'Use this verse as seed';
     renderVpPreviewText();
     syncVpSelectUi();
+  }
+
+  function closeVersePreview() {
+    VP = null;
+    vpSelecting = false;
+    vpSel = { anchor: null, focus: null, done: false };
+    vpTokens = [];
+    vpDrag = null;
+    vpSuppressClick = false;
+    $('versePreview').hidden = true;
+    scheduleJourneySave();
   }
 
   function vpPhrase(raw) {
@@ -2724,6 +2807,7 @@
       note.textContent = built.error;
       return;
     }
+    beginNewWalk(built.labels.join(' + '));
     setAnchor(built.A, { type: 'compound', parts: parts.slice() });
     THEME = built.theme;
     updateCatGrey(Array.from(built.theme));
@@ -2743,6 +2827,7 @@
     const hasVerse = Number.isInteger(fromVerse) && fromVerse >= 0 && fromVerse < TEXT.length;
     const res = searchTopic(phrase);
     if (!hasVerse && !res.ids.length) return false;
+    beginNewWalk(phrase);
     const startVerse = hasVerse ? fromVerse : res.ids[0];
     const prof = phraseProfile(phrase);
     const anchor = prof.size ? buildAnchor([[startVerse, 1]], prof) : anchorFromRef(startVerse, 1, false);
@@ -2787,6 +2872,7 @@
     if (r) {
       if (r.chapterOnly) {
         note.textContent = 'Working out which verses stay close to ' + r.label + '…';
+        beginNewWalk(r.label);
         setAnchor(anchorFromRef(r.i, r.n, r.chapterOnly), { type: 'ref', i: r.i, n: r.n, whole: !!r.chapterOnly });
         note.textContent = 'Starting at ' + r.label + ' and staying close to its theme' + scopeSuffix() + '.';
         go({ i: r.i, n: r.n, via: 'seed' });
@@ -2822,6 +2908,7 @@
         : 'No verses matched "' + q + '". The King James wording may differ, so try another word or a reference such as John 3:16.';
       return;
     }
+    beginNewWalk(q);
     setAnchor(anchorFromTopic(res), { type: 'topic', q });
     updateCatGrey(res.ids);
     const top = res.ids.filter(catOK);
@@ -2935,12 +3022,14 @@
   });
 
   $('vpSwitchKjv').addEventListener('click', switchPreviewToKjv);
+  $('vpClose').addEventListener('click', closeVersePreview);
 
   $('vpWholeVerse').addEventListener('click', () => {
     if (!VP) return;
     vpSelecting = false;
     vpSel = { anchor: null, focus: null, done: false };
     vpTokens = [];
+    beginNewWalk(VP.label || refOf(VP.i, VP.n));
     setAnchor(anchorFromRef(VP.i, VP.n, false), { type: 'ref', i: VP.i, n: VP.n, whole: false });
     $('versePreview').hidden = true;
     clearPickerContext();
@@ -3580,15 +3669,94 @@
     a.setAttribute('href', u.pathname.split('/').pop() + u.search + u.hash);
     saveJourneyState();
   }, true);
-  window.addEventListener('pagehide', saveJourneyState);
+  window.addEventListener('pagehide', () => {
+    saveJourneyState();
+    if (window.ETCloud) ETCloud.flush();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden') return;
+    saveJourneyState();
+    if (window.ETCloud) ETCloud.flush();
+  });
+
+  // Optional account sync. Signed out (or unconfigured), ETCloud is inert and
+  // the app behaves exactly as before, fully local.
+  if (window.ETCloud) {
+    ETCloud.getLocalSeed = () => ({ settings: collectSettings(), journey: readJourneyState() });
+    ETCloud.onSync = res => {
+      if (res && res.settings) applyCloudSettings(res.settings);
+      if (res && res.journey) {
+        try { sessionStorage.setItem(JOURNEY_KEY, JSON.stringify(res.journey)); } catch (e) {}
+        if (!running) restoreJourneyState(res.journey).catch(() => {});
+      }
+    };
+    ETCloud.onResume = async saved => {
+      const current = saveJourneyState();
+      if (current && sessionStartedAt && current.trail && current.trail.length) {
+        await ETCloud.archiveWalk({
+          journey: current,
+          title: sessionTitle || current.title || refOf(current.cur.i, current.cur.n),
+          currentRef: refOf(current.cur.i, current.cur.n),
+          startedAt: sessionStartedAt
+        });
+      }
+      pause();
+      return await restoreJourneyState(saved);
+    };
+    ETCloud.onView = async row => {
+      const st = row && row.journey ? row.journey : {};
+      const anchor = st.anchor || {};
+      let seed = row.title || st.title || '';
+      if (anchor.type === 'ref' && Number.isInteger(anchor.i)) seed = refOf(anchor.i, anchor.n || 1);
+      else if (anchor.type === 'phrase') seed = '“' + (anchor.q || '') + '” at ' + refOf(anchor.i, 1);
+      else if (anchor.type === 'topic') seed = anchor.q || seed;
+      else if (anchor.type === 'compound' && Array.isArray(anchor.parts)) seed = anchor.parts.join(' + ');
+      else if (st.pl && (st.pl.label || st.pl.query)) seed = st.pl.label || st.pl.query;
+
+      let verseData = TEXT;
+      if (st.bible === 'bsb') {
+        try { verseData = (await loadBSB()).text; } catch (e) {}
+      }
+      let steps = Array.isArray(st.trail) ? st.trail.slice().reverse() : [];
+      if (!steps.length && st.cur) steps = [st.cur];
+      const verses = steps.filter(s => Number.isInteger(s.i) && s.i >= 0 && s.i < TEXT.length).map(s => {
+        const n = Math.max(1, Math.min(Number.isInteger(s.n) ? s.n : 1, spanOf(s.i, s.n || 1)));
+        const text = [];
+        for (let j = 0; j < n; j++) if (verseData[s.i + j]) text.push(verseData[s.i + j]);
+        return { ref: refOf(s.i, n), text: text.join(' ').slice(0, 260) };
+      });
+      return { title: row.title || st.title || 'Past walk', seed: seed || 'Not recorded', verses };
+    };
+  }
 
   // Find the Root hands a focused word or a deduplicated family walk back to
   // this page. Keep the existing playback engine as the single audio source.
   async function boot() {
+    let cloud = null;
+    if (window.ETCloud) {
+      try {
+        if (await ETCloud.init()) {
+          cloud = await ETCloud.pull();
+          if (cloud && cloud.settings) applyCloudSettings(cloud.settings);
+          if (cloud && !cloud.exists) {
+            // First signed-in visit on this device: claim the local state.
+            await ETCloud.seed(collectSettings(), readJourneyState());
+          }
+        }
+      } catch (e) {
+        console.warn('Cloud sync unavailable:', e && (e.message || e));
+      }
+    }
     ensureAnchor();
+    const params = new URLSearchParams(window.location.search);
+    const hasLaunchSeed = params.has('word') || params.has('words') || params.has('phrase');
+    // If Find the Root hands back a new seed, first hydrate the active cloud
+    // walk so beginNewWalk can archive it instead of replacing it blindly.
+    if (hasLaunchSeed && cloud && cloud.journey) {
+      try { await restoreJourneyState(cloud.journey); } catch (e) {}
+    }
     let started = false;
     try {
-      const params = new URLSearchParams(window.location.search);
       const word = params.get('word');
       const words = params.get('words');
       const phrase = params.get('phrase');
@@ -3608,7 +3776,7 @@
       }
     } catch (e) {}
     if (!started) {
-      const saved = readJourneyState();
+      const saved = (cloud && cloud.journey) || readJourneyState();
       if (saved) {
         try { await restoreJourneyState(saved); } catch (e) {}
       }
