@@ -36,9 +36,20 @@
         <a class="active" href="index.html" aria-current="page">Journey</a>
         <a id="findRootLink" href="roots.html">Find the Root</a>
         <button class="btn icon-btn account-btn" id="accountBtn" type="button" title="Sign in to sync your walk across devices" aria-haspopup="dialog" hidden>Sign in</button>
-        <button class="btn icon-btn theme-btn" id="themeToggle" type="button" title="Toggle theme (Auto / Light / Dark)" aria-label="Toggle theme">
-          <span id="themeIcon" aria-hidden="true">🌓</span>
-        </button>
+        <div class="theme-tools">
+          <button class="btn icon-btn palette-btn" id="paletteToggle" type="button" title="Color scheme" aria-label="Color scheme" aria-haspopup="menu" aria-expanded="false">
+            <span class="palette-dot" aria-hidden="true"></span>
+          </button>
+          <button class="btn icon-btn theme-btn" id="themeToggle" type="button" title="Toggle theme (Auto / Light / Dark)" aria-label="Toggle theme">
+            <span id="themeIcon" aria-hidden="true">🌓</span>
+          </button>
+          <div class="palette-menu" id="paletteMenu" role="menu" aria-label="Color scheme" hidden>
+            <button type="button" role="menuitemradio" data-palette="green" aria-checked="true"><span class="swatch swatch-green" aria-hidden="true"></span><span>Deep green</span></button>
+            <button type="button" role="menuitemradio" data-palette="orange" aria-checked="false"><span class="swatch swatch-orange" aria-hidden="true"></span><span>Ember orange</span></button>
+            <button type="button" role="menuitemradio" data-palette="yellow" aria-checked="false"><span class="swatch swatch-yellow" aria-hidden="true"></span><span>Golden yellow</span></button>
+            <button type="button" role="menuitemradio" data-palette="red" aria-checked="false"><span class="swatch swatch-red" aria-hidden="true"></span><span>Deep red</span></button>
+          </div>
+        </div>
       </nav>
     </header>
 

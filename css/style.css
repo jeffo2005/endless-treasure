@@ -60,6 +60,122 @@
   color-scheme: light;
 }
 
+/* ---------- Color schemes (beyond the default deep green) ---------- */
+
+/* Ember orange */
+:root[data-palette="orange"] {
+  --bg: #F3EDE6;
+  --panel: #FAF5F0;
+  --ink: #241A12;
+  --muted: #6B5A4C;
+  --line: #DCCDBF;
+  --accent: #B5521A;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #F3DDCD;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="orange"]:not([data-theme="light"]) {
+    --bg: #17100B;
+    --panel: #231811;
+    --ink: #F1E6DC;
+    --muted: #AA9585;
+    --line: #3A2A20;
+    --accent: #F0975A;
+    --accent-ink: #24140A;
+    --accent-soft: #3A2418;
+    color-scheme: dark;
+  }
+}
+
+:root[data-palette="orange"][data-theme="dark"] {
+  --bg: #17100B;
+  --panel: #231811;
+  --ink: #F1E6DC;
+  --muted: #AA9585;
+  --line: #3A2A20;
+  --accent: #F0975A;
+  --accent-ink: #24140A;
+  --accent-soft: #3A2418;
+  color-scheme: dark;
+}
+
+/* Golden yellow */
+:root[data-palette="yellow"] {
+  --bg: #F5F1E2;
+  --panel: #FBF8EC;
+  --ink: #211D10;
+  --muted: #6A6248;
+  --line: #DFD6B6;
+  --accent: #8A6A00;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #EFE3B8;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="yellow"]:not([data-theme="light"]) {
+    --bg: #14110A;
+    --panel: #201B10;
+    --ink: #F2EBD5;
+    --muted: #AFA487;
+    --line: #38301D;
+    --accent: #E2C24E;
+    --accent-ink: #231D07;
+    --accent-soft: #3A321A;
+    color-scheme: dark;
+  }
+}
+
+:root[data-palette="yellow"][data-theme="dark"] {
+  --bg: #14110A;
+  --panel: #201B10;
+  --ink: #F2EBD5;
+  --muted: #AFA487;
+  --line: #38301D;
+  --accent: #E2C24E;
+  --accent-ink: #231D07;
+  --accent-soft: #3A321A;
+  color-scheme: dark;
+}
+
+/* Deep red */
+:root[data-palette="red"] {
+  --bg: #F2E9E8;
+  --panel: #FAF2F1;
+  --ink: #251313;
+  --muted: #6C4F4D;
+  --line: #DCC7C5;
+  --accent: #8E2322;
+  --accent-ink: #FFFFFF;
+  --accent-soft: #F0D6D4;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-palette="red"]:not([data-theme="light"]) {
+    --bg: #150B0B;
+    --panel: #221212;
+    --ink: #F2E2E1;
+    --muted: #B49491;
+    --line: #3A2020;
+    --accent: #E88A83;
+    --accent-ink: #260F0E;
+    --accent-soft: #3C1D1C;
+    color-scheme: dark;
+  }
+}
+
+:root[data-palette="red"][data-theme="dark"] {
+  --bg: #150B0B;
+  --panel: #221212;
+  --ink: #F2E2E1;
+  --muted: #B49491;
+  --line: #3A2020;
+  --accent: #E88A83;
+  --accent-ink: #260F0E;
+  --accent-soft: #3C1D1C;
+  color-scheme: dark;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -146,6 +262,86 @@ body {
   border-radius: 50%;
   font-size: 0.95rem;
 }
+
+/* ---------- Color-scheme picker ---------- */
+.theme-tools {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.palette-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.palette-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.palette-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  min-width: 186px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.16);
+}
+
+.palette-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font: 500 0.88rem var(--f-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.palette-menu button:hover,
+.palette-menu button[aria-checked="true"] {
+  background: var(--accent-soft);
+}
+
+.palette-menu button[aria-checked="true"] {
+  font-weight: 600;
+}
+
+.swatch {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+.swatch-green { background: #2B6B61; }
+.swatch-orange { background: #B5521A; }
+.swatch-yellow { background: #B58A10; }
+.swatch-red { background: #8E2322; }
 
 .top {
   display: flex;
@@ -1616,6 +1812,20 @@ footer a {
     width: 32px;
     height: 32px;
     font-size: 0.82rem;
+  }
+
+  .palette-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .palette-dot {
+    width: 14px;
+    height: 14px;
+  }
+
+  .theme-tools {
+    gap: 6px;
   }
 
   .account-btn {

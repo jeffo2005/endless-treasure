@@ -2418,7 +2418,7 @@
 
   function collectSettings() {
     const out = {};
-    for (const k of ['voice', 'cat', 'theme', 'jump', 'focus', 'rate', 'gap']) {
+    for (const k of ['voice', 'cat', 'theme', 'palette', 'jump', 'focus', 'rate', 'gap']) {
       const v = load(k);
       if (v !== null && v !== '') out[k] = v;
     }
@@ -2428,6 +2428,7 @@
   function applyCloudSettings(s) {
     if (!s || typeof s !== 'object') return;
     if (typeof s.theme === 'string') applyTheme(s.theme);
+    if (typeof s.palette === 'string') applyPalette(s.palette);
     for (const id of ['jump', 'focus', 'rate', 'gap']) {
       if (s[id] === undefined || s[id] === null) continue;
       const el = $(id);
@@ -3232,6 +3233,15 @@
 
   /* ---------- Theme Management ---------- */
   const themes = ['auto', 'light', 'dark'];
+  const palettes = ['green', 'orange', 'yellow', 'red'];
+
+  function syncThemeColor() {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) return;
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    if (accent) meta.setAttribute('content', accent);
+  }
+
   function applyTheme(th) {
     if (th === 'dark' || th === 'light') {
       document.documentElement.setAttribute('data-theme', th);
@@ -3242,6 +3252,7 @@
     if (icon) {
       icon.textContent = th === 'dark' ? '🌙' : (th === 'light' ? '☀️' : '🌓');
     }
+    syncThemeColor();
   }
 
   function cycleTheme() {
@@ -3250,6 +3261,58 @@
     const nextTh = themes[nextIdx];
     store('theme', nextTh);
     applyTheme(nextTh);
+  }
+
+  function applyPalette(p) {
+    const name = palettes.includes(p) ? p : 'green';
+    if (name === 'green') {
+      document.documentElement.removeAttribute('data-palette');
+    } else {
+      document.documentElement.setAttribute('data-palette', name);
+    }
+    document.querySelectorAll('#paletteMenu [data-palette]').forEach(btn => {
+      btn.setAttribute('aria-checked', String(btn.dataset.palette === name));
+    });
+    syncThemeColor();
+  }
+
+  const paletteToggle = $('paletteToggle');
+  const paletteMenu = $('paletteMenu');
+
+  function closePaletteMenu() {
+    if (!paletteMenu) return;
+    paletteMenu.hidden = true;
+    if (paletteToggle) paletteToggle.setAttribute('aria-expanded', 'false');
+  }
+
+  if (paletteToggle && paletteMenu) {
+    paletteToggle.addEventListener('click', e => {
+      e.stopPropagation();
+      const willOpen = paletteMenu.hidden;
+      paletteMenu.hidden = !willOpen;
+      paletteToggle.setAttribute('aria-expanded', String(willOpen));
+      if (willOpen) {
+        const checked = paletteMenu.querySelector('[aria-checked="true"]');
+        if (checked) checked.focus();
+      }
+    });
+
+    paletteMenu.addEventListener('click', e => {
+      const btn = e.target.closest('[data-palette]');
+      if (!btn) return;
+      store('palette', btn.dataset.palette);
+      applyPalette(btn.dataset.palette);
+      closePaletteMenu();
+      paletteToggle.focus();
+    });
+
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.theme-tools')) closePaletteMenu();
+    });
+
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') closePaletteMenu();
+    });
   }
 
   /* ---------- Event Wiring ---------- */
@@ -3798,8 +3861,9 @@
   const themeBtn = $('themeToggle');
   if (themeBtn) themeBtn.addEventListener('click', cycleTheme);
 
-  // Initialize theme from storage
+  // Initialize theme and color scheme from storage
   applyTheme(load('theme') || 'auto');
+  applyPalette(load('palette') || 'green');
 
   // Restore saved scripture scope (silent — no note on load)
   setCat(CAT, true);
