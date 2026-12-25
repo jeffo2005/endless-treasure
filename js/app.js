@@ -834,6 +834,14 @@
   // The Focus dial still tightens or loosens the pool within these bounds.
   const SEM_POOL_MIN = 60;
   const SEM_POOL_MAX = 600;
+  const semanticPoolSize = () => Math.min(SEM_POOL_MAX, Math.max(SEM_POOL_MIN, K()));
+  const semanticSpanInRange = (i, n, limit) => {
+    if (!A || !A.sem) return true;
+    for (let k = 0; k < n; k++) {
+      if (i + k >= TEXT.length || A.pos[i + k] >= limit) return false;
+    }
+    return true;
+  };
 
   /* ---------- The Walk ---------- */
   const rand = Math.random;
@@ -882,7 +890,7 @@
     if (!GR) buildGraph();
     const cand = new Map();
     const add = (t, n, votes, mul) => {
-      if (t === cur.i || !themeOK(t) || !kOk(t) || !semOk(t) || !ok(t) || !spanInScope(t, n)) return;
+      if (t === cur.i || !themeOK(t) || !kOk(t) || !semanticSpanInRange(t, n, focusK) || !ok(t) || !spanInScope(t, n)) return;
       const w = Math.pow(Math.max(votes, 1), 0.7) * Math.pow(0.25 + A.rel[t], 2) * mul * (S.last.has(t) ? 0.4 : 1);
       const o = cand.get(t);
       if (!o || w > o.w) cand.set(t, { t, n, votes, w });
@@ -916,7 +924,10 @@
       if (!fresh.length && A.sem) {
         for (let k = focusK; k < A.order.length; k++) {
           const v = A.order[k];
-          if (v !== cur.i && themeOK(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
+          if (v !== cur.i && themeOK(v) && ok(v) && catOK(v)) {
+            fresh = [v];
+            break;
+          }
         }
       }
     }
@@ -929,7 +940,13 @@
     }
     if (fresh.length) {
       const v = weightedPick(fresh, fresh.map(x => 0.25 + A.rel[x]));
-      return { i: v, n: 1, via: 'return', from: cur.i };
+      return {
+        i: v,
+        n: 1,
+        via: 'return',
+        from: cur.i,
+        rangeWidened: !!(A.sem && A.pos[v] >= focusK)
+      };
     }
     // Cooldown can exhaust every fresh scoped verse. The final fallback must
     // still honor scope rather than selecting an arbitrary top-K pool item.
@@ -942,7 +959,13 @@
     for (const v of fallbackPool) {
       if ((S.last.get(v) ?? -1) < (S.last.get(oldest) ?? -1)) oldest = v;
     }
-    return { i: oldest, n: 1, via: 'return', from: cur.i };
+    return {
+      i: oldest,
+      n: 1,
+      via: 'return',
+      from: cur.i,
+      rangeWidened: !!(A.sem && A.pos[oldest] >= focusK)
+    };
   }
 
   /* ---------- Original-Language Words (Strong's) ---------- */
@@ -1890,6 +1913,8 @@
   function setAnchor(a, spec) {
     A = a;
     A_SPEC = spec || null;
+    semanticRangeHiddenFor = '';
+    semanticNextHiddenFor = '';
     THEME = null;
     S = { step: 0, last: new Map() };
     PL = null;
@@ -1909,6 +1934,37 @@
   $('legend').innerHTML = Object.keys(GLYPH)
     .map(k => '<span class="lg"><span class="lg-g" aria-hidden="true">' + GLYPH[k] + '</span> ' + GLYPH_LABEL[k] + '</span>')
     .join('<span class="lg-sep" aria-hidden="true">·</span>');
+
+  const semanticStepKey = () => cur.i + ':' + cur.n + ':' + S.step;
+  let semanticRangeHiddenFor = '';
+  let semanticNextHiddenFor = '';
+
+  function renderSemanticRange() {
+    const card = $('semanticRangeCard');
+    const reopen = $('semanticRangeReopen');
+    const close = $('semanticRangeClose');
+    if (!card) return;
+    const active = !!(A && A.sem && !PL);
+    const stepKey = semanticStepKey();
+    const closed = semanticRangeHiddenFor === stepKey;
+    card.hidden = !active || closed;
+    reopen.hidden = !active || !closed;
+    close.setAttribute('aria-expanded', closed ? 'false' : 'true');
+    reopen.setAttribute('aria-expanded', closed ? 'false' : 'true');
+    if (!active || closed) return;
+
+    const limit = semanticPoolSize();
+    const q = A_SPEC && A_SPEC.type === 'topic' ? A_SPEC.q : (sessionTitle || 'your topic');
+    const inRange = semanticSpanInRange(cur.i, cur.n, limit);
+    $('semanticRangeHead').textContent = inRange
+      ? 'Why this is in range'
+      : (cur.rangeWidened ? 'Why the walk reached farther' : 'Outside your current range');
+    $('semanticRangeText').textContent = inRange
+      ? 'This verse is among the closest ~' + limit + ' matches to “' + q + '.” Focus widens or narrows that range. If your Scripture scope runs out of unused matches, the walk can reach farther.'
+      : (cur.rangeWidened
+        ? 'Your Scripture scope ran out of unused matches among the closest ~' + limit + ' matches to “' + q + ',” so the walk reached farther within your scope.'
+        : 'Focus now includes about ~' + limit + ' matches. This verse is ranked ' + (A.pos[cur.i] + 1) + ' for “' + q + ',” so it remains visible from the earlier step.');
+  }
 
   function viaText(s) {
     if (s.via === 'ref') return 'Cross-reference from ' + refOf(s.from) + ' · strength ' + s.votes;
@@ -1932,13 +1988,62 @@
 
   function renderNext() {
     const ul = $('nextList');
+    const sub = $('nextSub');
+    const hint = $('nextHint');
+    const section = $('nextSection');
+    const close = $('nextSectionClose');
+    const reopen = $('nextSectionReopen');
+    section.hidden = false;
+    const semantic = !!(A && A.sem && !PL);
+    ul.classList.toggle('semantic-next-list', semantic);
+    $('nextHead').classList.toggle('semantic-next-head', semantic);
+    close.hidden = !semantic;
+    reopen.hidden = true;
+    close.setAttribute('aria-expanded', 'true');
+    reopen.setAttribute('aria-expanded', 'false');
+    if (hint) hint.hidden = !semantic;
     $('nextHead').textContent = PL
       ? (PL.kind === 'search' ? 'Next search matches' : 'Next occurrences')
       : 'Where it can go from here';
+    if (sub) sub.hidden = true;
     if (PL) {
       ul.innerHTML = PL.list.slice(PL.pos + 1, PL.pos + 7).map(v =>
         '<li><button type="button" data-t="' + v + '">' + esc(refOf(v)) + '</button></li>').join('') ||
         '<li class="note">That was the last one. It starts again from the top.</li>';
+      return;
+    }
+    if (A && A.sem) {
+      const limit = semanticPoolSize();
+      const stepKey = semanticStepKey();
+      if (semanticNextHiddenFor === stepKey) {
+        section.hidden = true;
+        reopen.hidden = false;
+        close.setAttribute('aria-expanded', 'false');
+        reopen.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      if (sub) {
+        sub.textContent = 'Cross-references that also fit your topic range';
+        sub.hidden = false;
+      }
+      const e = ADJ[cur.i], matches = [];
+      for (let k = 0; k < e.length; k += 3) {
+        const v = e[k], n = spanOf(v, e[k + 1]);
+        if (v === cur.i || !semanticSpanInRange(v, n, limit) || !spanInScope(v, n)) continue;
+        matches.push({ v, n, votes: e[k + 2] });
+      }
+      ul.innerHTML = matches.slice(0, 3).map(x => {
+        const quote = (VTEXT[x.v] || '').trim();
+        const snippet = quote.length > 66 ? quote.slice(0, 63).trimEnd() + '…' : quote;
+        const rank = A.pos[x.v] + 1;
+        const ref = refOf(x.v, x.n);
+        return '<li class="semantic-branch-card"><div class="semantic-branch-row">' +
+          '<button class="semantic-branch-go" type="button" data-t="' + x.v + '" data-n="' + x.n + '" data-v="' + x.votes + '" aria-label="Branch to ' + esc(ref) + '">' +
+          '<span class="semantic-branch-top"><span class="semantic-branch-ref">' + esc(ref) + '</span>' +
+          '<span class="semantic-branch-rank">IN RANGE · ' + rank + '/' + limit + '</span></span>' +
+          '<span class="semantic-branch-quote">“' + esc(snippet) + '”</span>' +
+          '<span class="semantic-branch-strength">' + x.votes + ' TSK links</span></button></div></li>';
+      }).join('') || '<li class="note">No cross-reference from this verse is in your topic range. It will read on, or return to a verse near your topic.</li>';
       return;
     }
     const e = ADJ[cur.i], k0 = K();
@@ -1988,6 +2093,7 @@
         (t ? esc(t) : '<span class="omitted">This verse is not included in the Berean Standard Bible.</span>') + ' ';
     }
     $('verseText').innerHTML = h;
+    renderSemanticRange();
     renderNext();
     updateFloatMeta();
     scheduleJourneySave();
@@ -2309,6 +2415,7 @@
     if (Number.isInteger(o.votes)) s.votes = o.votes;
     if (Number.isInteger(o.k)) s.k = o.k;
     if (Number.isInteger(o.total)) s.total = o.total;
+    if (o.rangeWidened === true) s.rangeWidened = true;
     return s;
   }
 
@@ -2625,6 +2732,7 @@
     $('vpWholeVerse').textContent = r.n > 1 ? 'Use this passage as seed' : 'Use this verse as seed';
     renderVpPreviewText();
     syncVpSelectUi();
+    renderSemanticRange();
   }
 
   function closeVersePreview() {
@@ -2635,6 +2743,7 @@
     vpDrag = null;
     vpSuppressClick = false;
     $('versePreview').hidden = true;
+    renderSemanticRange();
     scheduleJourneySave();
   }
 
@@ -3748,6 +3857,23 @@
     go({ i: +b.dataset.t, n: spanOf(+b.dataset.t, +b.dataset.n), via: 'ref', from: cur.i, votes: +b.dataset.v });
   });
 
+  $('semanticRangeClose').addEventListener('click', () => {
+    semanticRangeHiddenFor = semanticStepKey();
+    renderSemanticRange();
+  });
+  $('semanticRangeReopen').addEventListener('click', () => {
+    semanticRangeHiddenFor = '';
+    renderSemanticRange();
+  });
+  $('nextSectionClose').addEventListener('click', () => {
+    semanticNextHiddenFor = semanticStepKey();
+    renderNext();
+  });
+  $('nextSectionReopen').addEventListener('click', () => {
+    semanticNextHiddenFor = '';
+    renderNext();
+  });
+
   $('wlist').addEventListener('click', e => {
     const b = e.target.closest('.wchip');
     if (b) {
@@ -3963,7 +4089,10 @@
     $('seedNote').textContent = 'This browser has no built-in voice, so verses will advance silently at reading pace.';
   }
 
-  $('focus').addEventListener('input', renderNext);
+  $('focus').addEventListener('input', () => {
+    renderSemanticRange();
+    renderNext();
+  });
 
   // Initialize View
   show(cur);
