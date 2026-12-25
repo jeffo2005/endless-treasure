@@ -2,8 +2,9 @@
  * Endless Treasure - Semantic Search Facade
  *
  * Thin main-thread wrapper around js/semantic-worker.js. Keeps one worker
- * alive across seeds, caches note -> verse rankings, and reports
- * idle / loading / ready / error so the UI can fall back to lexical search.
+ * alive across seeds, caches note -> verse rankings plus the last couple of
+ * full similarity strips, and reports idle / loading / ready / error so the
+ * UI can fall back to lexical search.
  *
  * Everything runs on the device. See js/semantic-worker.js for the model.
  */
@@ -12,6 +13,7 @@
 
   const WORKER_URL = 'js/semantic-worker.js';
   const CACHE_MAX = 64;
+  const SIM_CACHE_MAX = 2;   // full 31,102-verse strips (~61 KiB each)
 
   let worker = null;
   let state = 'idle';        // idle | loading | ready | error
@@ -23,6 +25,7 @@
   let initReject = null;
   const pending = new Map();
   const cache = new Map();
+  const simCache = new Map();
   const listeners = new Set();
 
   function supported() {
@@ -99,7 +102,8 @@
         pending.delete(m.id);
         p.resolve({
           ids: Array.from(new Int32Array(m.ids)),
-          scores: Array.from(new Float32Array(m.scores))
+          scores: Array.from(new Float32Array(m.scores)),
+          sims: m.sims ? new Int16Array(m.sims) : null
         });
         return;
       }
@@ -142,8 +146,11 @@
 
   function search(text) {
     const key = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
-    if (!key) return Promise.resolve({ ids: [], scores: [] });
-    if (cache.has(key)) return Promise.resolve(cache.get(key));
+    if (!key) return Promise.resolve({ ids: [], scores: [], sims: null });
+    if (cache.has(key) && simCache.has(key)) {
+      const top = cache.get(key);
+      return Promise.resolve({ ids: top.ids, scores: top.scores, sims: simCache.get(key) });
+    }
     return enable().then(() => new Promise((resolve, reject) => {
       if (!worker || state !== 'ready') {
         reject(new Error(lastError || 'Semantic search is not ready'));
@@ -152,8 +159,12 @@
       const id = ++seq;
       pending.set(id, {
         resolve: value => {
-          if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
-          cache.set(key, value);
+          if (!cache.has(key) && cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+          cache.set(key, { ids: value.ids, scores: value.scores });
+          if (value.sims) {
+            if (!simCache.has(key) && simCache.size >= SIM_CACHE_MAX) simCache.delete(simCache.keys().next().value);
+            simCache.set(key, value.sims);
+          }
           resolve(value);
         },
         reject

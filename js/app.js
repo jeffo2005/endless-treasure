@@ -577,9 +577,24 @@
   }
 
   /* ---------- The Anchor: On-Topic Scoring ---------- */
-  function buildAnchor(seedList, profile) {
+  function buildAnchor(seedList, profile, semSims) {
     if (!IDX) buildIndex();
-    const N = TEXT.length, p = ppr(seedList), tw = GR.tw;
+    const N = TEXT.length;
+    const seedSet = new Set(seedList.map(x => x[0]));
+    const pos = new Int32Array(N), rel = new Float64Array(N);
+    // Semantic anchors use the seed's similarity to every verse as the primary
+    // ranking. Top-60 seeds lead, then the rest follow similarity order, so the
+    // existing focus-pool gate keeps TSK steps near the seed's meaning.
+    if (semSims && semSims.length === N) {
+      const order = Array.from({ length: N }, (_, i) => i).sort((a, b) =>
+        (seedSet.has(b) - seedSet.has(a)) || (semSims[b] - semSims[a]) || (a - b));
+      order.forEach((v, k) => {
+        pos[v] = k;
+        rel[v] = 40 / (40 + k);
+      });
+      return { order, pos, rel, sem: true };
+    }
+    const p = ppr(seedList), tw = GR.tw;
     const graphScore = new Float64Array(N);
     for (let v = 0; v < N; v++) graphScore[v] = p[v] / Math.sqrt(tw[v] + 1);
     const wordScore = new Float64Array(N);
@@ -602,9 +617,7 @@
       f[v] = 1 / (40 + Math.max(r1[v], Math.min(r2[v], 4000)));
       if (f[v] > fmax) fmax = f[v];
     }
-    const seedSet = new Set(seedList.map(x => x[0]));
     const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => (seedSet.has(b) - seedSet.has(a)) || f[b] - f[a]);
-    const pos = new Int32Array(N), rel = new Float64Array(N);
     order.forEach((v, k) => {
       pos[v] = k;
       rel[v] = seedSet.has(v) ? 1 : Math.min(1, f[v] / fmax);
@@ -615,6 +628,9 @@
   function anchorFromTopic(res) {
     if (!IDX) buildIndex();
     const seedList = res.ids.map((v, k) => [v, 1 / (1 + k / 8)]);
+    if (res.semantic && res.sims && res.sims.length === TEXT.length) {
+      return buildAnchor(seedList, null, res.sims);
+    }
     const prof = new Map();
     for (const [id, m] of res.match) prof.set(id, 3 * m);
     res.ids.slice(0, 25).forEach((v, k) => {
@@ -814,6 +830,11 @@
     return Math.round(44 * Math.pow(2500 / 44, v / 100));
   }
 
+  // Semantical Jumps keep each step inside the seed's top semantic matches.
+  // The Focus dial still tightens or loosens the pool within these bounds.
+  const SEM_POOL_MIN = 60;
+  const SEM_POOL_MAX = 600;
+
   /* ---------- The Walk ---------- */
   const rand = Math.random;
   function weightedPick(items, weights) {
@@ -828,27 +849,32 @@
   }
 
   function chooseNext(cur, A, S, jump, K) {
-    const cool = Math.max(10, Math.min(250, Math.floor(K * 0.5)));
+    const focusK = A.sem ? Math.min(SEM_POOL_MAX, Math.max(SEM_POOL_MIN, K)) : K;
+    const cool = Math.max(10, Math.min(250, Math.floor(focusK * 0.5)));
     const ok = v => {
       const l = S.last.get(v);
       return l === undefined || S.step - l >= cool;
     };
+    // Per-step semantic guard: every read-on, cross-reference, or return step
+    // must stay in the anchor's semantic pool. Scope fallbacks below still scan
+    // the semantic order, so narrow scopes pick their best remaining match.
+    const semOk = v => !A.sem || A.pos[v] < focusK;
     // Relevance-pool gate. With a scope active, in-scope verses are always
     // eligible (the scope is the hard constraint; the top-K pool may not
     // intersect a narrow category at all, e.g. Law + an NT seed).
-    const kOk = v => (CAT === 'all' ? A.pos[v] < K : catOK(v));
+    const kOk = v => (CAT === 'all' ? A.pos[v] < focusK : catOK(v));
 
     if (rand() >= jump) {
       let ni = cur.i + cur.n;
       if (CAT === 'all') {
         if (ni >= TEXT.length) ni = 0;
-        if (kOk(ni) && themeOK(ni) && ok(ni)) return { i: ni, n: 1, via: 'next', from: cur.i };
+        if (kOk(ni) && semOk(ni) && themeOK(ni) && ok(ni)) return { i: ni, n: 1, via: 'next', from: cur.i };
       } else {
         // Search the whole canon, wrapping once, so even a long gap between
         // categories cannot prevent the read-on path from finding scope.
         for (let d = 0; d < TEXT.length; d++) {
           const v = (ni + d) % TEXT.length;
-          if (catOK(v) && themeOK(v) && kOk(v) && ok(v)) return { i: v, n: 1, via: 'next', from: cur.i };
+          if (catOK(v) && themeOK(v) && kOk(v) && semOk(v) && ok(v)) return { i: v, n: 1, via: 'next', from: cur.i };
         }
       }
     }
@@ -856,7 +882,7 @@
     if (!GR) buildGraph();
     const cand = new Map();
     const add = (t, n, votes, mul) => {
-      if (t === cur.i || !themeOK(t) || !kOk(t) || !ok(t) || !spanInScope(t, n)) return;
+      if (t === cur.i || !themeOK(t) || !kOk(t) || !semOk(t) || !ok(t) || !spanInScope(t, n)) return;
       const w = Math.pow(Math.max(votes, 1), 0.7) * Math.pow(0.25 + A.rel[t], 2) * mul * (S.last.has(t) ? 0.4 : 1);
       const o = cand.get(t);
       if (!o || w > o.w) cand.set(t, { t, n, votes, w });
@@ -874,15 +900,24 @@
 
     const pool = [];
     for (let tries = 0; tries < 120; tries++) {
-      const v = A.order[Math.floor(rand() * Math.min(K, TEXT.length))];
+      const v = A.order[Math.floor(rand() * Math.min(focusK, TEXT.length))];
       if (v !== cur.i) pool.push(v);
     }
     let fresh = pool.filter(ok).filter(themeOK).filter(catOK);
     if (!fresh.length) {
-      // Widen: first unused in-scope verse in relevance order.
-      for (let k = 0; k < A.order.length; k++) {
+      // Sampling can miss a rare category even when the semantic pool has
+      // eligible verses; scan the active pool before widening it.
+      for (let k = 0; k < Math.min(focusK, A.order.length); k++) {
         const v = A.order[k];
-        if (v !== cur.i && kOk(v) && themeOK(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
+        if (v !== cur.i && kOk(v) && semOk(v) && themeOK(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
+      }
+      // Only after the active semantic pool is exhausted, widen in semantic
+      // order to the best unused verse that still satisfies the scripture scope.
+      if (!fresh.length && A.sem) {
+        for (let k = focusK; k < A.order.length; k++) {
+          const v = A.order[k];
+          if (v !== cur.i && themeOK(v) && ok(v) && catOK(v)) { fresh = [v]; break; }
+        }
       }
     }
     if (!fresh.length) {
@@ -2934,7 +2969,14 @@
     }
     const match = new Map();
     if (lex && lex.match) for (const [id, m] of lex.match) match.set(id, m);
-    return { ids, scores: (ranked && ranked.scores) || [], terms: (lex && lex.terms) || [], match, semantic: true };
+    return {
+      ids,
+      scores: (ranked && ranked.scores) || [],
+      sims: (ranked && ranked.sims) || null,
+      terms: (lex && lex.terms) || [],
+      match,
+      semantic: true
+    };
   }
 
   function appendSeedNote(msg) {

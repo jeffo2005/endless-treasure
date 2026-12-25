@@ -11,7 +11,8 @@
  *       -> { type: 'progress', stage: 'model'|'vectors', loaded, total }
  *       -> { type: 'ready' } | { type: 'init-error', message }
  *   in  { type: 'search', id, text }
- *       -> { type: 'result', id, ids: ArrayBuffer(i32), scores: ArrayBuffer(f32) }
+ *       -> { type: 'result', id, ids: ArrayBuffer(i32), scores: ArrayBuffer(f32), sims: ArrayBuffer(i16) }
+ *          sims holds every verse's cosine similarity to the seed, scaled by 32767.
  *       -> { type: 'search-error', id, message }
  */
 'use strict';
@@ -133,10 +134,16 @@ function init() {
 function topK(q) {
   const N = count, D = dims;
   const sims = new Float32Array(N);
+  const all = new Int16Array(N);
   for (let i = 0, base = 0; i < N; i++, base += D) {
     let s = 0;
     for (let j = 0; j < D; j++) s += q[j] * vectors[base + j];
-    sims[i] = s * scales[i];
+    const sim = s * scales[i];
+    sims[i] = sim;
+    // Cosine similarities are in [-1, 1]; keep a compact copy for the walk so
+    // the app can test every candidate step without calling the model again.
+    const clamped = sim > 1 ? 1 : (sim < -1 ? -1 : sim);
+    all[i] = Math.round(clamped * 32767);
   }
   const order = new Int32Array(N);
   for (let i = 0; i < N; i++) order[i] = i;
@@ -147,7 +154,7 @@ function topK(q) {
     ids[i] = order[i];
     scores[i] = sims[order[i]];
   }
-  return { ids, scores };
+  return { ids, scores, sims: all };
 }
 
 self.onmessage = async e => {
@@ -169,8 +176,9 @@ self.onmessage = async e => {
       const out = await extractor(text, { pooling: 'mean', normalize: true });
       const q = out.data;
       if (!q || q.length !== dims) throw new Error('unexpected embedding shape');
-      const { ids, scores } = topK(q);
-      post({ type: 'result', id: msg.id, ids: ids.buffer, scores: scores.buffer }, [ids.buffer, scores.buffer]);
+      const { ids, scores, sims } = topK(q);
+      post({ type: 'result', id: msg.id, ids: ids.buffer, scores: scores.buffer, sims: sims.buffer },
+        [ids.buffer, scores.buffer, sims.buffer]);
     } catch (err) {
       post({ type: 'search-error', id: msg.id, message: String((err && err.message) || err) });
     }
