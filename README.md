@@ -17,6 +17,7 @@ Endless Treasure is an interactive, continuous Scripture listening and non-linea
 - **KJV or Berean Standard Bible**: Both texts are public domain and verse-index aligned, so you can switch translations before or during a journey without losing your place. Each new tab starts in the KJV so original Hebrew/Greek root-word study is immediately available; in BSB mode the verse preview offers a one-click switch to the KJV for root words. Verses the BSB omits pause with options to continue or read that verse in the KJV. The BSB is loaded on demand and cached for offline use. The version pill in the listening stage toggles between KJV and BSB in place, so you can switch without scrolling up to Walk setup.
 - **Personalized PageRank (PPR)**: Uses graph search and personalized PageRank to keep the listening journey anchored tightly or loosely around your chosen theme or starting verse.
 - **Compound Seeds**: Join references or topics with `+` or `;` (for example, `Exodus 34:6-7 + 1 John 4:16` or `love + mercy`). Each part gets equal weight, and the walk is hard-constrained to verses that match any part. A single reference or word keeps the existing open-ended behavior.
+- **Lexical Jumps | Semantical Jumps**: Plain topic seeds can match by KJV word stems (Lexical, the default) or by meaning (Semantical). Semantical Jumps run a small sentence-embedding model (quantised MiniLM) entirely on the device inside a Web Worker; nothing is uploaded, no API key or server is involved, and there is no telemetry. The ~45 MB model and verse vectors live in `ml/`, load only on first semantic use, cache offline in their own service-worker cache, and fall back to Lexical if the model is unavailable or slow. References, chapter seeds, compound seeds, phrase seeds, advanced search, word pickers and `standalone.html` stay lexical. The choice is saved per device; `?sem=1` / `?sem=0` override it for a load, and `file://` always stays lexical. The toggle is hidden when `SEMANTIC_JUMPS` in `js/app.js` is set to `false` (unless `?sem=1`).
 - **Advanced Search**: Search with exact phrases (`"faith in Christ"`), wildcards (`sincer*`), references, and uppercase boolean operators (`Abram OR Abraham`, `James NOT John`, `Jesus AND (faith OR love)`). Advanced search builds a hard result set and loops through every matching verse instead of following cross-references; the Scripture scope filters the results, and playback uses the selected translation while matching uses KJV wording.
 - **Seed Guides**: Both the journey and Find the Root explain accepted seed formats, separators, and common non-matches inline beside their introductions.
 - **Inline Bible Browser**: Open the Bible browser beneath the seed box to read the full chapter while choosing. Tap a verse, then drag or Shift-click to extend the range, switch between KJV and BSB, then preview the selection without leaving the page.
@@ -54,7 +55,15 @@ endless-treasury/
 │   ├── roots-data.js         # Generated root/family index (loaded only on roots.html)
 │   ├── roots.js              # Find the Root search and rendering
 │   ├── bsb-data.js          # Berean Standard Bible text, index-aligned with data.js
+│   ├── semantic.js          # Main-thread facade for optional on-device Semantic Jumps
+│   ├── semantic-worker.js   # Local MiniLM encoder + int8 verse-vector ranking
 │   └── app.js               # Application logic, audio engine, search & PageRank walk
+├── ml/                      # Optional semantic assets, cached on first use (~45 MB)
+│   ├── manifest.json        # Sizes + SHA-256 checksums for the bundle
+│   ├── bsb-int8.bin         # 31,102 x 384 int8 BSB verse vectors (row = verse index)
+│   ├── bsb-scales.bin       # Per-vector float32 scales
+│   ├── model/               # Quantised Xenova/all-MiniLM-L6-v2 ONNX + tokenizer
+│   └── vendor/              # transformers.js UMD + single-threaded ORT wasm
 ├── tools/
 │   ├── build-roots.js        # Generates root/family data from Open Scriptures sources
 │   └── build-bsb.js         # Regenerates js/bsb-data.js from the public-domain BSB text
@@ -82,6 +91,8 @@ python -m http.server 8000
 npx serve .
 ```
 Then visit `http://localhost:8000` in your browser.
+
+**Semantical Jumps** need an `http(s)` or `localhost` origin (Web Workers and same-origin asset fetches). On first semantic seed the app downloads `ml/` once into the `et-ml-v1` cache and works offline from then on; opening `index.html` via `file://` disables the semantic button and stays lexical.
 
 ---
 

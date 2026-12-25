@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "model": "sentence-transformers/all-MiniLM-L6-v2",
+  "modelFile": "onnx/model_quantized.onnx",
+  "text": "bsb",
+  "dims": 384,
+  "count": 31102,
+  "quantization": {
+    "type": "int8",
+    "scheme": "per-vector max-abs",
+    "vectors": "bsb-int8.bin",
+    "scales": "bsb-scales.bin"
+  },
+  "totalBytes": 46896868,
+  "files": {
+    "model/config.json": {
+      "bytes": 650,
+      "sha256": "7135149f7cffa1a573466c6e4d8423ed73b62fd2332c575bf738a0d033f70df7"
+    },
+    "model/tokenizer.json": {
+      "bytes": 711661,
+      "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+    },
+    "model/tokenizer_config.json": {
+      "bytes": 366,
+      "sha256": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3"
+    },
+    "model/special_tokens_map.json": {
+      "bytes": 125,
+      "sha256": "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3"
+    },
+    "model/vocab.txt": {
+      "bytes": 231508,
+      "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    "model/onnx/model_quantized.onnx": {
+      "bytes": 22972370,
+      "sha256": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1"
+    },
+    "vendor/transformers.min.js": {
+      "bytes": 897938,
+      "sha256": "bcf7cf304e51f470ed59409622b9d6ffbad80dfcf5baf6a40c919e4b9c4ff812"
+    },
+    "vendor/ort-wasm-simd.wasm": {
+      "bytes": 10014674,
+      "sha256": "9bd07bababc65f53d061f457233eeae501be7ceb8a2adb9eef52d87fe776d865"
+    },
+    "bsb-int8.bin": {
+      "bytes": 11943168,
+      "sha256": "b085743a6d68aa8ee04536a148a75e2d086bfb681a8e2137b21eb5393a7f0f8b"
+    },
+    "bsb-scales.bin": {
+      "bytes": 124408,
+      "sha256": "1002dca3a8c688d64c837dab901e9f9ada0c84d52d998cf637cecfb7c1fc7a22"
+    }
+  }
+}

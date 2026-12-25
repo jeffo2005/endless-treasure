@@ -2410,8 +2410,26 @@
     } else if (A_SPEC && A_SPEC.type === 'phrase' && typeof A_SPEC.q === 'string' && Number.isInteger(A_SPEC.i)) {
       A = anchorFromPhrase(A_SPEC.q, A_SPEC.i);
     } else if (A_SPEC && A_SPEC.type === 'topic' && typeof A_SPEC.q === 'string') {
-      const res = searchTopic(A_SPEC.q);
-      A = anchorFromTopic(res);
+      const tq = A_SPEC.q;
+      let tres = null;
+      // Rebuild a semantic anchor only if the model is already warm (or warming);
+      // a cold page load restores immediately with the lexical anchor.
+      if (A_SPEC.sem && semMode && semUsable()) {
+        const st = semStatus();
+        if (st.state === 'ready' || st.state === 'loading') {
+          try {
+            const wait = st.state === 'ready' ? SEM_WAIT_SEARCH_MS : 5000;
+            const ranked = await withTimeout(semApi().search(tq), wait, 'semantic timed out');
+            tres = semanticTopicResults(searchTopic(tq), ranked);
+          } catch (e) { tres = null; }
+        }
+      }
+      if (!tres || !tres.ids.length) {
+        tres = searchTopic(tq);
+        tres.semantic = false;
+      }
+      A = anchorFromTopic(tres);
+      A_SPEC = { type: 'topic', q: tq, sem: !!tres.semantic };
     } else if (A_SPEC && A_SPEC.type === 'compound' && Array.isArray(A_SPEC.parts) && A_SPEC.parts.length > 1) {
       const built = buildCompound(A_SPEC.parts);
       if (built.error) {
@@ -2796,6 +2814,158 @@
     if (shown.length && !quiet) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
+  /* ---------- Semantic Jumps (optional, on-device) ---------- */
+  // Lexical matching stays the default and the fallback. Semantical Jumps
+  // embed plain topic seeds locally with MiniLM (js/semantic.js + worker) and
+  // rank the precomputed BSB verse vectors in ml/. Nothing leaves the device.
+  const SEMANTIC_JUMPS = true;        // set false to hide the toggle unless ?sem=1
+  const SEM_WAIT_LOAD_MS = 15000;     // first use: wait this long for the model
+  const SEM_WAIT_SEARCH_MS = 6000;    // warmed: wait this long for one encode
+  const semQuery = new URLSearchParams(location.search).get('sem');
+  const semFlag = SEMANTIC_JUMPS || semQuery === '1';
+  let semMode = false;
+  let startSeq = 0;
+
+  const semApi = () => (semFlag && window.ETSemantic) ? window.ETSemantic : null;
+  const semUsable = () => { const api = semApi(); return !!(api && api.supported()); };
+  const semStatus = () => {
+    const api = semApi();
+    return api ? api.status() : { state: 'error', error: 'Semantic script not loaded', progress: null };
+  };
+
+  function renderSemStatus(extra) {
+    const box = $('semStatus'), lexBtn = $('modeLexical'), semBtn = $('modeSemantic');
+    if (!box) return;
+    const ok = semUsable();
+    if (lexBtn) lexBtn.setAttribute('aria-pressed', String(!semMode));
+    if (semBtn) {
+      semBtn.disabled = !ok;
+      semBtn.setAttribute('aria-pressed', String(semMode && ok));
+      semBtn.title = ok
+        ? 'Search plain topic seeds by meaning with a small on-device model. First use loads about 45 MB once; nothing leaves this device.'
+        : 'Semantical Jumps need the app served over http(s) or localhost with Web Workers.';
+    }
+    if (!semFlag) { box.textContent = ''; return; }
+    if (extra) { box.textContent = extra; return; }
+    if (!ok) {
+      box.textContent = 'Semantical Jumps need the app served over http(s) or localhost. On file:// the app stays lexical.';
+      return;
+    }
+    if (!semMode) {
+      box.textContent = 'Lexical matches King James word stems. Semantical Jumps search by meaning, on this device.';
+      return;
+    }
+    const st = semStatus(), pg = st.progress;
+    if (st.state === 'ready') box.textContent = 'On-device meaning search · free · nothing leaves this device.';
+    else if (st.state === 'error') box.textContent = 'Semantic model unavailable — Lexical Jumps are used as fallback.';
+    else if (pg && pg.total) {
+      const pct = Math.max(0, Math.min(100, Math.round(100 * pg.loaded / pg.total)));
+      box.textContent = (pg.stage === 'vectors' ? 'Loading verse index' : 'Loading local model') + '… ' + pct + '% (one-time; then offline).';
+    } else box.textContent = 'Starting the local model… (one-time load, then offline).';
+  }
+
+  function setSemMode(on) {
+    on = !!on;
+    if (on && !semUsable()) { renderSemStatus(); return; }
+    semMode = on;
+    try { localStorage.setItem('et_sem', on ? '1' : '0'); } catch (e) {}
+    if (on) {
+      const api = semApi();
+      if (api) api.enable().catch(() => {});
+    }
+    renderSemStatus();
+  }
+
+  function withTimeout(promise, ms, message) {
+    let timer = 0;
+    return Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message || 'timed out')), ms);
+      })
+    ]).finally(() => clearTimeout(timer));
+  }
+
+  function semanticRank(q) {
+    const api = semApi();
+    if (!api || !api.supported()) return Promise.reject(new Error('Semantic Jumps are not available here'));
+    const budget = api.status().state === 'ready' ? SEM_WAIT_SEARCH_MS : SEM_WAIT_LOAD_MS;
+    return withTimeout(api.search(q), budget, 'semantic search timed out');
+  }
+
+  // Reshape semantic rankings into the { ids, match, terms } object the rest
+  // of the journey code expects. Lexical query stems still feed `match`; the
+  // top-25 stem profile in anchorFromTopic then comes from the semantic hits,
+  // so meaning-only seeds (no KJV stems) still get a real word profile.
+  function semanticTopicResults(lex, ranked) {
+    const ids = [], seen = new Set();
+    for (const v of (ranked && ranked.ids) || []) {
+      if (Number.isInteger(v) && v >= 0 && v < TEXT.length && !seen.has(v)) {
+        seen.add(v);
+        ids.push(v);
+      }
+    }
+    const match = new Map();
+    if (lex && lex.match) for (const [id, m] of lex.match) match.set(id, m);
+    return { ids, scores: (ranked && ranked.scores) || [], terms: (lex && lex.terms) || [], match, semantic: true };
+  }
+
+  function appendSeedNote(msg) {
+    if (!msg) return;
+    const note = $('seedNote');
+    note.textContent = note.textContent ? note.textContent + ' ' + msg : msg;
+  }
+
+  function startTopicResult(q, res) {
+    const note = $('seedNote');
+    const semantic = !!res.semantic;
+    beginNewWalk(q);
+    setAnchor(anchorFromTopic(res), { type: 'topic', q, sem: semantic });
+    updateCatGrey(res.ids);
+    const top = res.ids.filter(catOK);
+    let s;
+    if (top.length) {
+      s = pickFrom(top.slice(0, 8));
+      note.textContent = semantic
+        ? 'Semantical Jumps (local model): showing the ' + res.ids.length + ' nearest verses. Press ▶ Play to begin. Scope: ' + catLabel() + ' — ' + top.length + ' of ' + res.ids.length + ' in scope.'
+        : 'Press ▶ Play or choose a root word below. Scope: ' + catLabel() + ' — ' + top.length + ' of ' + res.ids.length + ' matches.';
+    } else {
+      s = pickFrom(res.ids.slice(0, 8));
+      note.innerHTML = semantic
+        ? 'Semantical Jumps found ' + res.ids.length + ' nearest verses, but none in ' + esc(catLabel()) + ' — starting anywhere, while the walk stays in ' + esc(catLabel()) + '. Nearest matches appear in: ' + catAdviceHtml(res.ids, q)
+        : 'No ' + esc(catLabel()) + ' verses match "' + esc(q) + '" — starting anywhere, but the walk will stay in ' + esc(catLabel()) + '. "' + esc(q) + '" appears in: ' + catAdviceHtml(res.ids, q);
+    }
+    renderPicker(q);
+    const step = { i: s, n: 1, via: 'seed' };
+    show(step);
+    cur = step;
+  }
+
+  function startTopicLexical(q, fallbackMsg) {
+    const note = $('seedNote');
+    const res = searchTopic(q);
+    if (!res.ids.length) {
+      const sug = suggestTerms(q);
+      if (sug.length) {
+        note.innerHTML = 'No verses matched "' + esc(q) + '". ' + (BIBLE === 'bsb'
+          ? 'Topic search uses King James wording, which may differ from the BSB.'
+          : 'The King James wording may differ.') +
+          '<div class="wlist" style="margin-top:6px">' +
+          sug.map(w => '<button class="wchip" type="button" data-sug="' + esc(w) + '">' + esc(w) + '</button>').join('') +
+          '</div>';
+        appendSeedNote(fallbackMsg);
+        return;
+      }
+      note.textContent = BIBLE === 'bsb'
+        ? 'No verses matched "' + q + '". Topic search uses King James wording, so try another word or a reference such as John 3:16.'
+        : 'No verses matched "' + q + '". The King James wording may differ, so try another word or a reference such as John 3:16.';
+      appendSeedNote(fallbackMsg);
+      return;
+    }
+    startTopicResult(q, res);
+    appendSeedNote(fallbackMsg);
+  }
+
   /* ---------- Starting Points ---------- */
   function startCompound(parts) {
     const note = $('seedNote');
@@ -2848,9 +3018,10 @@
     return true;
   }
 
-  function start(q) {
-    q = q.trim();
+  async function start(q) {
+    q = String(q == null ? '' : q).trim();
     if (!q) return;
+    const my = ++startSeq;
     closeReferenceBrowser(false);
     if (isAdvancedQuery(q)) {
       startSearch(q);
@@ -2891,39 +3062,36 @@
       note.textContent = seedKindMessage(hint);
       return;
     }
-    const res = searchTopic(q);
-    if (!res.ids.length) {
-      const sug = suggestTerms(q);
-      if (sug.length) {
-        note.innerHTML = 'No verses matched "' + esc(q) + '". ' + (BIBLE === 'bsb'
-          ? 'Topic search uses King James wording, which may differ from the BSB.'
-          : 'The King James wording may differ.') +
-          '<div class="wlist" style="margin-top:6px">' +
-          sug.map(w => '<button class="wchip" type="button" data-sug="' + esc(w) + '">' + esc(w) + '</button>').join('') +
-          '</div>';
-        return;
-      }
-      note.textContent = BIBLE === 'bsb'
-        ? 'No verses matched "' + q + '". Topic search uses King James wording, so try another word or a reference such as John 3:16.'
-        : 'No verses matched "' + q + '". The King James wording may differ, so try another word or a reference such as John 3:16.';
+    if (!semMode) {
+      startTopicLexical(q);
       return;
     }
-    beginNewWalk(q);
-    setAnchor(anchorFromTopic(res), { type: 'topic', q });
-    updateCatGrey(res.ids);
-    const top = res.ids.filter(catOK);
-    let s;
-    if (top.length) {
-      s = pickFrom(top.slice(0, 8));
-      note.textContent = 'Press ▶ Play or choose a root word below. Scope: ' + catLabel() + ' — ' + top.length + ' of ' + res.ids.length + ' matches.';
-    } else {
-      s = pickFrom(res.ids.slice(0, 8));
-      note.innerHTML = 'No ' + esc(catLabel()) + ' verses match "' + esc(q) + '" — starting anywhere, but the walk will stay in ' + esc(catLabel()) + '. "' + esc(q) + '" appears in: ' + catAdviceHtml(res.ids, q);
+    // Semantical Jumps: plain single-topic seeds only. Everything above stays
+    // lexical, and any failure or slow load falls back to lexical for this seed.
+    if (!semUsable()) {
+      startTopicLexical(q, 'Semantical Jumps need http(s) or localhost, so this seed used Lexical Jumps.');
+      return;
     }
-    renderPicker(q);
-    const step = { i: s, n: 1, via: 'seed' };
-    show(step);
-    cur = step;
+    const lex = searchTopic(q);
+    note.textContent = 'Searching by meaning with the on-device model…';
+    let ranked;
+    try {
+      ranked = await semanticRank(q);
+    } catch (err) {
+      if (my !== startSeq) return;
+      const slow = /timed out/.test(String((err && err.message) || err));
+      startTopicLexical(q, slow
+        ? 'The local semantic model is still loading, so this seed used Lexical Jumps; try again in a moment.'
+        : 'Semantic search was unavailable, so this seed used Lexical Jumps.');
+      return;
+    }
+    if (my !== startSeq) return;
+    const res = semanticTopicResults(lex, ranked);
+    if (!res.ids.length) {
+      startTopicLexical(q, 'Semantic search returned no verses, so this seed used Lexical Jumps.');
+      return;
+    }
+    startTopicResult(q, res);
   }
 
   // Clipboard writes can fail outside a secure context or when the browser
@@ -3569,6 +3737,23 @@
 
   // Every session starts in the KJV so root-word study is immediately available.
   syncBibleUi();
+
+  // Semantic Jumps: restore the device-local choice and wire the toggle.
+  (function initSemanticJumps() {
+    const api = semApi();
+    if (!semFlag) {
+      if ($('seedMode')) $('seedMode').hidden = true;
+      semMode = false;
+      return;
+    }
+    const wantSem = semQuery === '1' ? true : semQuery === '0' ? false : load('sem') === '1';
+    semMode = !!(wantSem && semUsable());
+    if (api) api.onStatus(() => renderSemStatus());
+    if ($('modeLexical')) $('modeLexical').addEventListener('click', () => setSemMode(false));
+    if ($('modeSemantic')) $('modeSemantic').addEventListener('click', () => setSemMode(true));
+    renderSemStatus();
+    if (semMode && api) api.enable().catch(() => {});
+  })();
 
   // Sliders and Dials
   const dials = [
