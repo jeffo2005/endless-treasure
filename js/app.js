@@ -1913,8 +1913,6 @@
   function setAnchor(a, spec) {
     A = a;
     A_SPEC = spec || null;
-    semanticRangeHiddenFor = '';
-    semanticNextHiddenFor = '';
     THEME = null;
     S = { step: 0, last: new Map() };
     PL = null;
@@ -1935,9 +1933,8 @@
     .map(k => '<span class="lg"><span class="lg-g" aria-hidden="true">' + GLYPH[k] + '</span> ' + GLYPH_LABEL[k] + '</span>')
     .join('<span class="lg-sep" aria-hidden="true">·</span>');
 
-  const semanticStepKey = () => cur.i + ':' + cur.n + ':' + S.step;
-  let semanticRangeHiddenFor = '';
-  let semanticNextHiddenFor = '';
+  let semanticRangeOpen = load('sem_range_open') !== '0';
+  let semanticNextOpen = load('sem_next_open') !== '0';
 
   function renderSemanticRange() {
     const card = $('semanticRangeCard');
@@ -1945,13 +1942,12 @@
     const close = $('semanticRangeClose');
     if (!card) return;
     const active = !!(A && A.sem && !PL);
-    const stepKey = semanticStepKey();
-    const closed = semanticRangeHiddenFor === stepKey;
-    card.hidden = !active || closed;
-    reopen.hidden = !active || !closed;
-    close.setAttribute('aria-expanded', closed ? 'false' : 'true');
-    reopen.setAttribute('aria-expanded', closed ? 'false' : 'true');
-    if (!active || closed) return;
+    const expanded = active && semanticRangeOpen;
+    card.hidden = !expanded;
+    reopen.hidden = !active || expanded;
+    close.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    reopen.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    if (!expanded) return;
 
     const limit = semanticPoolSize();
     const q = A_SPEC && A_SPEC.type === 'topic' ? A_SPEC.q : (sessionTitle || 'your topic');
@@ -1993,20 +1989,22 @@
     const section = $('nextSection');
     const close = $('nextSectionClose');
     const reopen = $('nextSectionReopen');
-    section.hidden = false;
     const semantic = !!(A && A.sem && !PL);
+    section.hidden = semantic && !semanticNextOpen;
     ul.classList.toggle('semantic-next-list', semantic);
     $('nextHead').classList.toggle('semantic-next-head', semantic);
     close.hidden = !semantic;
-    reopen.hidden = true;
-    close.setAttribute('aria-expanded', 'true');
-    reopen.setAttribute('aria-expanded', 'false');
+    reopen.hidden = !semantic || semanticNextOpen;
+    close.setAttribute('aria-expanded', semanticNextOpen ? 'true' : 'false');
+    reopen.setAttribute('aria-expanded', semanticNextOpen ? 'true' : 'false');
     if (hint) hint.hidden = !semantic;
     $('nextHead').textContent = PL
       ? (PL.kind === 'search' ? 'Next search matches' : 'Next occurrences')
       : 'Where it can go from here';
     if (sub) sub.hidden = true;
     if (PL) {
+      section.hidden = false;
+      reopen.hidden = true;
       ul.innerHTML = PL.list.slice(PL.pos + 1, PL.pos + 7).map(v =>
         '<li><button type="button" data-t="' + v + '">' + esc(refOf(v)) + '</button></li>').join('') ||
         '<li class="note">That was the last one. It starts again from the top.</li>';
@@ -2014,14 +2012,7 @@
     }
     if (A && A.sem) {
       const limit = semanticPoolSize();
-      const stepKey = semanticStepKey();
-      if (semanticNextHiddenFor === stepKey) {
-        section.hidden = true;
-        reopen.hidden = false;
-        close.setAttribute('aria-expanded', 'false');
-        reopen.setAttribute('aria-expanded', 'false');
-        return;
-      }
+      if (!semanticNextOpen) return;
       if (sub) {
         sub.textContent = 'Cross-references that also fit your topic range';
         sub.hidden = false;
@@ -3858,19 +3849,23 @@
   });
 
   $('semanticRangeClose').addEventListener('click', () => {
-    semanticRangeHiddenFor = semanticStepKey();
+    semanticRangeOpen = false;
+    try { localStorage.setItem('et_sem_range_open', '0'); } catch (e) {}
     renderSemanticRange();
   });
   $('semanticRangeReopen').addEventListener('click', () => {
-    semanticRangeHiddenFor = '';
+    semanticRangeOpen = true;
+    try { localStorage.setItem('et_sem_range_open', '1'); } catch (e) {}
     renderSemanticRange();
   });
   $('nextSectionClose').addEventListener('click', () => {
-    semanticNextHiddenFor = semanticStepKey();
+    semanticNextOpen = false;
+    try { localStorage.setItem('et_sem_next_open', '0'); } catch (e) {}
     renderNext();
   });
   $('nextSectionReopen').addEventListener('click', () => {
-    semanticNextHiddenFor = '';
+    semanticNextOpen = true;
+    try { localStorage.setItem('et_sem_next_open', '1'); } catch (e) {}
     renderNext();
   });
 
