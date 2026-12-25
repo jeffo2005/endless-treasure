@@ -17,6 +17,7 @@
 
   var client = null;
   var user = null;
+  var accessToken = null;
   var ready = false;
   var hydrated = false;
   var configured = !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
@@ -186,21 +187,41 @@
     }
   }
 
-  async function archiveWalk(record) {
-    if (!client || !user || !record || !record.journey) return false;
-    // Flush the active snapshot before placing a copy in the archive table.
-    if (flushTimer) { clearTimeout(flushTimer); flushTimer = 0; }
-    journey = record.journey;
-    await push();
+  async function archiveWalk(record, options) {
+    if (!user || !record || !record.journey) return false;
+    var urgent = !!(options && options.urgent);
+    var row = {
+      user_id: user.id,
+      title: record.title || 'Untitled walk',
+      current_ref: record.currentRef || null,
+      journey: record.journey,
+      started_at: record.startedAt || record.journey.startedAt || new Date().toISOString(),
+      ended_at: new Date().toISOString()
+    };
+    // On unload the page may disappear before a normal client request finishes.
+    // A keepalive REST insert is the last reliable chance to save the walk.
+    if (urgent && cfg.supabaseUrl && cfg.supabaseAnonKey) {
+      try {
+        var url = cfg.supabaseUrl.replace(/\/$/, '') + '/rest/v1/' + HISTORY_TABLE;
+        fetch(url, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'apikey': cfg.supabaseAnonKey,
+            'Authorization': 'Bearer ' + (accessToken || cfg.supabaseAnonKey),
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal'
+          },
+          body: JSON.stringify(row)
+        }).catch(function () {});
+        return true;
+      } catch (e) {
+        console.warn('Walk archive beacon failed:', e && (e.message || e));
+      }
+    }
+    if (!client) return false;
     try {
-      var result = await client.from(HISTORY_TABLE).insert({
-        user_id: user.id,
-        title: record.title || 'Untitled walk',
-        current_ref: record.currentRef || null,
-        journey: record.journey,
-        started_at: record.startedAt || record.journey.startedAt || new Date().toISOString(),
-        ended_at: new Date().toISOString()
-      });
+      var result = await client.from(HISTORY_TABLE).insert(row);
       if (result.error) throw result.error;
       loadHistory();
       return true;
@@ -298,18 +319,23 @@
 
     try {
       var sess = await client.auth.getSession();
-      user = sess && sess.data && sess.data.session ? sess.data.session.user : null;
+      var session = sess && sess.data && sess.data.session;
+      user = session ? session.user : null;
+      accessToken = session ? session.access_token : null;
     } catch (e) {
       user = null;
+      accessToken = null;
     }
 
     client.auth.onAuthStateChange(function (event, session) {
       var was = user;
       user = session ? session.user : null;
+      accessToken = session ? session.access_token : null;
       syncButton();
       if (!was && user) handleSignedIn();
       else if (was && !user) {
         hydrated = false;
+        accessToken = null;
         pending = {};
         if (flushTimer) { clearTimeout(flushTimer); flushTimer = 0; }
       }

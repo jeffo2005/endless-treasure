@@ -1663,10 +1663,12 @@
   let cur = { i: 0, n: 1, via: 'seed' }, running = false, token = 0, omittedStep = null;
   const trail = [];
   let sessionStartedAt = null, sessionTitle = '';
+  let sessionArchived = false, sessionArchiving = false, pendingRootsNav = false;
   let PL = null;
   let A = null, A_SPEC = null, S = { step: 0, last: new Map() };
   let THEME = null;   // hard verse set for a compound seed (null = ordinary walk)
   const JOURNEY_KEY = 'et_journey_state';
+  const JOURNEY_CONTINUE_KEY = 'et_journey_continue';
   const pickFrom = arr => arr[Math.floor(rand() * arr.length)];
   const K = () => poolSize(+$('focus').value);
 
@@ -2326,9 +2328,32 @@
     return null;
   }
 
+  function archiveCurrentWalk(urgent) {
+    if (!window.ETCloud || sessionArchived || sessionArchiving) return false;
+    if (!sessionStartedAt || !trail.length) return false;
+    const snapshot = saveJourneyState();
+    if (!snapshot || !snapshot.trail || !snapshot.trail.length) return false;
+    sessionArchiving = true;
+    sessionArchived = true;
+    const record = {
+      journey: snapshot,
+      title: sessionTitle || snapshot.title || refOf(snapshot.cur.i, snapshot.cur.n),
+      currentRef: refOf(snapshot.cur.i, snapshot.cur.n),
+      startedAt: sessionStartedAt
+    };
+    Promise.resolve(ETCloud.archiveWalk(record, { urgent: !!urgent })).then(ok => {
+      sessionArchiving = false;
+      if (!ok) sessionArchived = false;
+    }, () => {
+      sessionArchiving = false;
+      sessionArchived = false;
+    });
+    return true;
+  }
+
   function beginNewWalk(title) {
     const previous = saveJourneyState();
-    if (previous && sessionStartedAt && previous.trail && previous.trail.length && window.ETCloud) {
+    if (previous && sessionStartedAt && previous.trail && previous.trail.length && window.ETCloud && !sessionArchived) {
       ETCloud.archiveWalk({
         journey: previous,
         title: sessionTitle || previous.title || refOf(previous.cur.i, previous.cur.n),
@@ -2338,6 +2363,8 @@
     }
     sessionStartedAt = new Date().toISOString();
     sessionTitle = String(title || 'Scripture walk').trim().slice(0, 180);
+    sessionArchived = false;
+    sessionArchiving = false;
     trail.length = 0;
     S = { step: 0, last: new Map() };
     renderTrail();
@@ -3852,32 +3879,42 @@
       u.searchParams.set('from', String(origin));
     }
     a.setAttribute('href', u.pathname.split('/').pop() + u.search + u.hash);
+    pendingRootsNav = true;
+    try { sessionStorage.setItem(JOURNEY_CONTINUE_KEY, '1'); } catch (err) {}
     saveJourneyState();
   }, true);
   window.addEventListener('pagehide', () => {
     saveJourneyState();
+    if (!pendingRootsNav) archiveCurrentWalk(true);
     if (window.ETCloud) ETCloud.flush();
+  });
+  window.addEventListener('pageshow', e => {
+    if (!e.persisted) return;
+    pendingRootsNav = false;
+    try { sessionStorage.removeItem(JOURNEY_CONTINUE_KEY); } catch (err) {}
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') return;
     saveJourneyState();
+    if (!pendingRootsNav) archiveCurrentWalk(true);
     if (window.ETCloud) ETCloud.flush();
   });
 
   // Optional account sync. Signed out (or unconfigured), ETCloud is inert and
   // the app behaves exactly as before, fully local.
   if (window.ETCloud) {
-    ETCloud.getLocalSeed = () => ({ settings: collectSettings(), journey: readJourneyState() });
+    ETCloud.getLocalSeed = () => ({
+      settings: collectSettings(),
+      journey: sessionStartedAt && trail.length ? saveJourneyState() : null
+    });
     ETCloud.onSync = res => {
+      // Signing in restores shared settings only. The walk itself starts fresh
+      // for each tab session; past walks live in the history archive.
       if (res && res.settings) applyCloudSettings(res.settings);
-      if (res && res.journey) {
-        try { sessionStorage.setItem(JOURNEY_KEY, JSON.stringify(res.journey)); } catch (e) {}
-        if (!running) restoreJourneyState(res.journey).catch(() => {});
-      }
     };
     ETCloud.onResume = async saved => {
       const current = saveJourneyState();
-      if (current && sessionStartedAt && current.trail && current.trail.length) {
+      if (current && sessionStartedAt && current.trail && current.trail.length && !sessionArchived) {
         await ETCloud.archiveWalk({
           journey: current,
           title: sessionTitle || current.title || refOf(current.cur.i, current.cur.n),
@@ -3886,6 +3923,8 @@
         });
       }
       pause();
+      sessionArchived = false;
+      sessionArchiving = false;
       return await restoreJourneyState(saved);
     };
     ETCloud.onView = async row => {
@@ -3917,28 +3956,40 @@
   // Find the Root hands a focused word or a deduplicated family walk back to
   // this page. Keep the existing playback engine as the single audio source.
   async function boot() {
+    // Capture any in-tab continuation synchronously before cloud/settings awaits
+    // and before the initial debounced save can overwrite sessionStorage.
+    let continuing = false;
+    let continuation = null;
+    try {
+      continuing = sessionStorage.getItem(JOURNEY_CONTINUE_KEY) === '1';
+      sessionStorage.removeItem(JOURNEY_CONTINUE_KEY);
+      if (continuing) continuation = readJourneyState();
+    } catch (e) {}
     let cloud = null;
     if (window.ETCloud) {
       try {
         if (await ETCloud.init()) {
           cloud = await ETCloud.pull();
           if (cloud && cloud.settings) applyCloudSettings(cloud.settings);
-          if (cloud && !cloud.exists) {
-            // First signed-in visit on this device: claim the local state.
-            await ETCloud.seed(collectSettings(), readJourneyState());
-          }
         }
       } catch (e) {
         console.warn('Cloud sync unavailable:', e && (e.message || e));
       }
     }
     ensureAnchor();
+    // Every new tab/session starts fresh. Only the in-tab trip to roots.html
+    // and back (or browser back to this page) carries the working walk over.
+    if (continuing && continuation) {
+      try { await restoreJourneyState(continuation); } catch (e) {}
+    }
     const params = new URLSearchParams(window.location.search);
-    const hasLaunchSeed = params.has('word') || params.has('words') || params.has('phrase');
-    // If Find the Root hands back a new seed, first hydrate the active cloud
-    // walk so beginNewWalk can archive it instead of replacing it blindly.
-    if (hasLaunchSeed && cloud && cloud.journey) {
-      try { await restoreJourneyState(cloud.journey); } catch (e) {}
+    if (window.ETCloud && cloud && !cloud.exists) {
+      // First signed-in visit on this device: claim local settings and any
+      // walk already started in this tab, never an old cloud journey.
+      try {
+        const local = ETCloud.getLocalSeed();
+        await ETCloud.seed(local.settings, continuing ? local.journey : null);
+      } catch (e) {}
     }
     let started = false;
     try {
@@ -3960,11 +4011,8 @@
         }
       }
     } catch (e) {}
-    if (!started) {
-      const saved = (cloud && cloud.journey) || readJourneyState();
-      if (saved) {
-        try { await restoreJourneyState(saved); } catch (e) {}
-      }
+    if (!started && !continuing) {
+      try { sessionStorage.removeItem(JOURNEY_KEY); } catch (e) {}
     }
   }
   boot();

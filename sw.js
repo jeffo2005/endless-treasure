@@ -3,7 +3,7 @@
  * Enables 100% offline access and fast local loading.
  */
 
-const CACHE_NAME = 'endless-treasury-v22';
+const CACHE_NAME = 'endless-treasury-v23';
 // On-device semantic model files are large and optional, so they live in their
 // own cache and are only fetched the first time Semantical Jumps is used.
 const ML_CACHE = 'et-ml-v1';
